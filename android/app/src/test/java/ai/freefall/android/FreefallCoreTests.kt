@@ -3,6 +3,9 @@ package ai.freefall.android
 import ai.freefall.android.brain.StreamGuard
 import ai.freefall.android.core.*
 import ai.freefall.android.net.isLocalLoopbackEndpoint
+import ai.freefall.android.net.OfflineRulePlannerProvider
+import ai.freefall.android.net.PlanChunk
+import ai.freefall.android.net.PlanRequest
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -201,4 +204,70 @@ class FreefallCoreTests {
         assertTrue(guard.acceptLine("scroll 0 -400"))
         assertFalse(guard.acceptLine("scroll 0 -400"))
     }
+
+    @Test
+    fun offlineRulesFailClearlyWhenTheyCannotGroundARequest() = runTest {
+        val provider = OfflineRulePlannerProvider()
+        val request = PlanRequest(
+            systemPrompt = "Android agent",
+            userMessage = "Summarize this complex webpage and complete the workflow.",
+            userPromptRaw = "Summarize this complex webpage and complete the workflow.",
+            mode = FreefallMode.DRIVE,
+            appName = "Browser",
+            elements = emptyList(),
+            screenshotBase64 = null,
+            privateMode = false,
+        )
+
+        val chunks = provider.streamPlan(request).toList()
+        assertEquals(1, chunks.size)
+        assertTrue(chunks.single() is PlanChunk.Failed)
+        assertTrue((chunks.single() as PlanChunk.Failed).message.contains("Accessibility"))
+    }
+
+    @Test
+    fun offlineRulesRefuseAmbiguousControlMatchesInsteadOfChoosingRandomly() = runTest {
+        val provider = OfflineRulePlannerProvider()
+        val request = PlanRequest(
+            systemPrompt = "Android agent",
+            userMessage = "Tap Continue.",
+            userPromptRaw = "Tap Continue.",
+            mode = FreefallMode.DRIVE,
+            appName = "Example",
+            elements = listOf(
+                AxElement(id = 1, role = "button", label = "Continue", bounds = listOf(100, 100, 200, 80)),
+                AxElement(id = 2, role = "button", label = "Continue later", bounds = listOf(100, 300, 200, 80)),
+            ),
+            screenshotBase64 = null,
+            privateMode = false,
+        )
+
+        val chunks = provider.streamPlan(request).toList()
+        assertEquals(1, chunks.size)
+        assertTrue(chunks.single() is PlanChunk.Failed)
+        assertTrue((chunks.single() as PlanChunk.Failed).message.contains("multiple possible controls"))
+    }
+
+    @Test
+    fun offlineRulesCanGroundAUniqueExplicitControl() = runTest {
+        val provider = OfflineRulePlannerProvider()
+        val request = PlanRequest(
+            systemPrompt = "Android agent",
+            userMessage = "Tap Continue.",
+            userPromptRaw = "Tap Continue.",
+            mode = FreefallMode.DRIVE,
+            appName = "Example",
+            elements = listOf(
+                AxElement(id = 7, role = "button", label = "Continue", bounds = listOf(100, 100, 200, 80)),
+            ),
+            screenshotBase64 = null,
+            privateMode = false,
+        )
+
+        val chunks = provider.streamPlan(request).toList()
+        val text = chunks.filterIsInstance<PlanChunk.TextDelta>().joinToString("") { it.text }
+        assertTrue(text.contains("press #7"))
+        assertTrue(text.contains("done"))
+    }
+
 }
