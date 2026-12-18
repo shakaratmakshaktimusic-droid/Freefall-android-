@@ -98,11 +98,11 @@ class CredentialVault(context: Context) {
 
     fun saveOpenAiConfig(endpoint: String, model: String, apiKey: String) {
         val cleanKey = apiKey.trim()
-        prefs.edit()
+        val edit = prefs.edit()
             .putString("openai_endpoint", endpoint.trim().ifEmpty { "https://api.openai.com/v1/chat/completions" })
             .putString("openai_model", model.trim().ifEmpty { "gpt-4o-mini" })
-            .putString("openai_api_key", cleanKey)
-            .apply()
+        if (cleanKey.isNotBlank()) edit.putString("openai_api_key", cleanKey)
+        edit.apply()
         Redact.registerSecret(cleanKey)
     }
 
@@ -117,7 +117,7 @@ class CredentialVault(context: Context) {
 
     fun saveBrainOwnerToken(token: String) {
         val clean = token.trim()
-        prefs.edit().putString("brain_owner_token", clean).apply()
+        if (clean.isNotBlank()) prefs.edit().putString("brain_owner_token", clean).apply()
         Redact.registerSecret(clean)
     }
 
