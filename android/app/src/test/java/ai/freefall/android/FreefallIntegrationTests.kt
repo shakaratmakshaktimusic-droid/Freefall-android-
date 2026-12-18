@@ -270,7 +270,7 @@ class FreefallIntegrationTests {
 
         val taskLogs = mutableListOf<String>()
         val outcome = loop.runTask(
-            userPrompt = "open the requested screen",
+            userPrompt = "Press the Continue button and verify the result.",
             mode = FreefallMode.DRIVE,
             provider = provider,
             activePackage = "com.example.app",
