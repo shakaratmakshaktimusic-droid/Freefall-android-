@@ -23,6 +23,7 @@ class BrainLoop(
     private val routinesStore: RoutinesStore,
     private val notesAndMemory: AppNotesAndMemory,
 ) {
+    private data class CommandActionResult(val ok: Boolean, val verifiedUiChange: Boolean = false)
     companion object {
         const val MAX_AGENT_TURNS = 5
         const val MAX_COMMANDS_PER_TURN = 6
@@ -207,18 +208,22 @@ class BrainLoop(
                 }
 
                 val fresh = snapshotElements()
-                val ok = processParsedCommand(
+                val actionResult = processParsedCommand(
                     parsed, mode, fresh, awaitConfirmation, onLog, onSpeak, executed
                 )
                 if (parsed.verb in DEVICE_MUTATIONS) {
                     mutationCount++
                     verificationRequired = true
                 }
-                if (!ok) {
+                if (!actionResult.ok) {
                     turnFeedback.add("Action failed or was blocked: " + parsed.raw + ". Do not continue as though it succeeded.")
                     turnFailed = true
                 } else {
                     turnFeedback.add("Dispatched: " + parsed.raw)
+                    if (parsed.verb in DEVICE_MUTATIONS && actionResult.verifiedUiChange) {
+                        turnFeedback.add("The accessibility tree or screen changed after this action. Re-observing before any further planned command.")
+                        handoff = true
+                    }
                 }
             }
 
@@ -375,8 +380,8 @@ class BrainLoop(
         executedOut: MutableList<Pair<ParsedCommand, AxElement?>>,
     ): Boolean {
         for (raw in lines) {
-            val parsed = CommandParser.parse(raw) ?: continue
-            if (!processParsedCommand(parsed, mode, elements, awaitConfirmation, onLog, onSpeak, executedOut)) {
+            val parsed = CommandParser.parse(raw) ?: return false
+            if (!processParsedCommand(parsed, mode, elements, awaitConfirmation, onLog, onSpeak, executedOut).ok) {
                 return false
             }
         }
@@ -391,13 +396,13 @@ class BrainLoop(
         onLog: (String) -> Unit,
         onSpeak: suspend (String) -> Unit,
         executedOut: MutableList<Pair<ParsedCommand, AxElement?>>,
-    ): Boolean {
+    ): CommandActionResult {
         val focused = elements.firstOrNull { it.role == "input" || it.secure }
         val audit = safetyGate.inspectAsync(parsed.raw, mode, elements, focused)
         when (audit.level) {
             SafetyLevel.DENY -> {
                 onLog("Blocked by SafetyGate: " + audit.reason)
-                return false
+                return CommandActionResult(false)
             }
             SafetyLevel.CONFIRM -> {
                 if (mode == FreefallMode.DRY_RUN) {
@@ -407,7 +412,7 @@ class BrainLoop(
                     if (!awaitConfirmation(parsed.raw, audit.reason)) {
                         onLog("Cancelled at SafetyGate: " + parsed.raw)
                         FloatingCompanionService.updateState(BuddyState.IDLE)
-                        return false
+                        return CommandActionResult(false)
                     }
                 }
             }
@@ -420,6 +425,6 @@ class BrainLoop(
         val unverified = parsed.verb in DEVICE_MUTATIONS && result.ok && !result.verifiedUiChange
         val note = if (unverified) " (dispatch accepted; no screen change observed)" else ""
         onLog("[" + result.status + "] " + parsed.raw + " -> " + result.detail + note)
-        return result.ok || result.status == "dry_run"
+        return CommandActionResult(result.ok || result.status == "dry_run", result.verifiedUiChange)
     }
 }
