@@ -158,6 +158,8 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
                                 frameSeq = ScreenCaptureService.latestFrameSeq.value,
                                 width = dm.widthPixels,
                                 height = dm.heightPixels,
+                                packageName = activePrivateScope()
+                                    ?: FreefallAccessibilityService.activePackage.value.ifBlank { "android.launcher" },
                                 elements = els,
                             )
                         )
@@ -376,6 +378,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
                     frameSeq = ScreenCaptureService.latestFrameSeq.value,
                     width = dm.widthPixels,
                     height = dm.heightPixels,
+                    packageName = activePkg,
                     elements = els,
                 )
             )

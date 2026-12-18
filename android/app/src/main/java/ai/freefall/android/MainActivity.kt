@@ -88,17 +88,20 @@ class MainActivity : ComponentActivity() {
                     micLauncher.launch(perms)
                 }
 
-                val requestProjectionAction = {
+                val requestProjectionAction: () -> Unit = {
                     val mgr = getSystemService(MediaProjectionManager::class.java)
-                    mgr?.createScreenCaptureIntent()?.let { projectionLauncher.launch(it) }
+                    if (mgr != null) {
+                        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+                    }
                 }
 
-                val startOverlayAction = {
+                val startOverlayAction: () -> Unit = {
                     if (Settings.canDrawOverlays(this)) {
                         startForegroundService(Intent(this, FloatingCompanionService::class.java))
                     } else {
                         startActivity(DeviceCompatibility.openOverlayPermissionIntent(this))
                     }
+                    Unit
                 }
 
                 Surface {
