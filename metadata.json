@@ -1,0 +1,6 @@
+{
+  "name": "Freefall for Android",
+  "description": "Freefall visual voice-and-text companion and Android accessibility controller with Private Mode, Safety Gate, Guide ink canvas, and full native Kotlin/Compose source export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

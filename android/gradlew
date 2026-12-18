@@ -1,0 +1,13 @@
+#!/bin/sh
+# POSIX Gradle Wrapper bootstrapper for FreefallAndroid
+set -e
+APP_HOME=$(cd "$(dirname "$0")" && pwd)
+WRAPPER_JAR="$APP_HOME/gradle/wrapper/gradle-wrapper.jar"
+if [ ! -f "$WRAPPER_JAR" ]; then
+  echo "gradle-wrapper.jar not present; run 'gradle wrapper --gradle-version 8.10.2' once or open android/ in Android Studio." >&2
+  if command -v gradle >/dev/null 2>&1; then
+    exec gradle "$@"
+  fi
+  exit 1
+fi
+exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx64m -Xms64m -jar "$WRAPPER_JAR" "$@"

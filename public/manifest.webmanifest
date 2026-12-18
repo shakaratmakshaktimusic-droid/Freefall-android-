@@ -1,0 +1,10 @@
+{
+  "name": "Freefall for Android",
+  "short_name": "Freefall",
+  "description": "Freefall screen and voice companion for Android with Private Mode, Guide ink annotations, and Safety Gate.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E1222",
+  "theme_color": "#FF6233",
+  "orientation": "portrait-primary"
+}

@@ -1,0 +1,535 @@
+package ai.freefall.android.ui
+
+import ai.freefall.android.accessibility.FreefallAccessibilityService
+import ai.freefall.android.audio.VoiceEngine
+import ai.freefall.android.audio.VoiceStatus
+import ai.freefall.android.brain.BrainLoop
+import ai.freefall.android.capture.ScreenCaptureService
+import ai.freefall.android.core.*
+import ai.freefall.android.execution.CommandExecutor
+import ai.freefall.android.net.*
+import ai.freefall.android.overlay.FloatingCompanionService
+import ai.freefall.android.overlay.OverlayConfirmPrompt
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class PendingConfirmation(
+    val command: String,
+    val reason: String,
+    val secondsLeft: Int,
+)
+
+class FreefallViewModel(app: Application) : AndroidViewModel(app) {
+    private val safetyGate = SafetyGate()
+    private val executor = CommandExecutor(app)
+    private val routinesStore = RoutinesStore(app)
+    private val notesMemory = AppNotesAndMemory(app)
+    private val brainLoop = BrainLoop(safetyGate, executor, routinesStore, notesMemory)
+
+    val vault = CredentialVault(app)
+    val voiceEngine = VoiceEngine(app)
+    val brainClient = BrainClient()
+
+    val oemProfile: OemProfile = DeviceCompatibility.detectOem()
+    val oemSteps: List<CompatibilityStep> = DeviceCompatibility.stepsFor(oemProfile)
+
+    private val _mode = MutableStateFlow(FreefallMode.DRY_RUN)
+    val mode: StateFlow<FreefallMode> = _mode.asStateFlow()
+
+    private val _providerType = MutableStateFlow(
+        if (vault.getGeminiKey().isNotBlank()) ProviderType.GEMINI else ProviderType.OFFLINE
+    )
+    val providerType: StateFlow<ProviderType> = _providerType.asStateFlow()
+
+    private val _privateMode = MutableStateFlow(false)
+    val privateMode: StateFlow<Boolean> = _privateMode.asStateFlow()
+
+    private val _privateTargetPackage = MutableStateFlow("")
+    val privateTargetPackage: StateFlow<String> = _privateTargetPackage.asStateFlow()
+
+    private val _confirmBeforeCommit = MutableStateFlow(true)
+    val confirmBeforeCommit: StateFlow<Boolean> = _confirmBeforeCommit.asStateFlow()
+
+    private val _speakReplies = MutableStateFlow(true)
+    val speakReplies: StateFlow<Boolean> = _speakReplies.asStateFlow()
+
+    private val _memoryEnabled = MutableStateFlow(true)
+    val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
+
+    private val _onboardingDone = MutableStateFlow(false)
+    val onboardingDone: StateFlow<Boolean> = _onboardingDone.asStateFlow()
+
+    private val _brainUrl = MutableStateFlow("ws://10.0.2.2:8765/v1/session")
+    val brainUrl: StateFlow<String> = _brainUrl.asStateFlow()
+
+    private val _transcriptLog = MutableStateFlow<List<String>>(emptyList())
+    val transcriptLog: StateFlow<List<String>> = _transcriptLog.asStateFlow()
+
+    private val _clocks = MutableStateFlow<List<ClockReport>>(emptyList())
+    val clocks: StateFlow<List<ClockReport>> = _clocks.asStateFlow()
+
+    private val _pendingConfirm = MutableStateFlow<PendingConfirmation?>(null)
+    val pendingConfirm: StateFlow<PendingConfirmation?> = _pendingConfirm.asStateFlow()
+
+    private val _savedRoutines = MutableStateFlow(routinesStore.loadAll())
+    val savedRoutines: StateFlow<List<SavedRoutine>> = _savedRoutines.asStateFlow()
+
+    private val _candidateRoutine = MutableStateFlow<RoutineCandidate?>(null)
+    val candidateRoutine: StateFlow<RoutineCandidate?> = _candidateRoutine.asStateFlow()
+
+    private val _notesBuckets = MutableStateFlow(notesMemory.allNoteBuckets())
+    val notesBuckets: StateFlow<List<AppNoteBucket>> = _notesBuckets.asStateFlow()
+
+    private val _memoryFacts = MutableStateFlow(notesMemory.getMemory())
+    val memoryFacts: StateFlow<List<String>> = _memoryFacts.asStateFlow()
+
+    val voiceStatus: StateFlow<VoiceStatus> = voiceEngine.status
+    val partialTranscript: StateFlow<String> = voiceEngine.partialTranscript
+    val voiceError: StateFlow<String?> = voiceEngine.voiceError
+    val brainConnectionState: StateFlow<BrainConnectionState> = brainClient.connectionState
+    val brainError: StateFlow<String?> = brainClient.lastError
+
+    private val recentHistory = mutableListOf<Pair<String, String>>()
+    private var activeTaskJob: Job? = null
+    private var confirmDeferred: CompletableDeferred<Boolean>? = null
+    private var brainTableCounter = 0
+
+    init {
+        KillSwitch.setStopListener {
+            activeTaskJob?.cancel()
+            activeTaskJob = null
+            confirmDeferred?.complete(false)
+            confirmDeferred = null
+            _pendingConfirm.value = null
+            FloatingCompanionService.setConfirmPrompt(null)
+            FloatingCompanionService.clearInk()
+            FloatingCompanionService.updateState(BuddyState.IDLE)
+            voiceEngine.cancelListening()
+            voiceEngine.stopSpeaking()
+            if (brainClient.connected.value) {
+                brainClient.sendInputNack("escape")
+            }
+            appendLog("KillSwitch triggered — cancelled active task, stopped speech & cleared ink.")
+        }
+
+        FloatingCompanionService.onMicTapListener = { toggleVoiceListening() }
+        FloatingCompanionService.onConfirmReplyListener = { allow -> approveConfirmation(allow) }
+
+        observeVoiceFlows()
+        observeBrainEvents()
+    }
+
+    private fun observeVoiceFlows() {
+        viewModelScope.launch {
+            voiceEngine.finalTranscripts.collect { spoken ->
+                submitPrompt(spoken)
+            }
+        }
+        viewModelScope.launch {
+            voiceEngine.stopCommands.collect {
+                KillSwitch.triggerPanicStop()
+            }
+        }
+    }
+
+    private fun observeBrainEvents() {
+        viewModelScope.launch {
+            brainClient.events.collect { ev ->
+                when (ev) {
+                    is BrainServerEvent.SessionCreated -> {
+                        appendLog("Brain session ready (${ev.sessionId.take(8)}).")
+                    }
+                    is BrainServerEvent.AxQuery -> {
+                        val a11y = FreefallAccessibilityService.instance
+                        val els = a11y?.snapshotHierarchy(activePrivateScope()) ?: emptyList()
+                        val dm = getApplication<Application>().resources.displayMetrics
+                        brainClient.sendAxElements(
+                            ElementTableSnapshot(
+                                tableId = ev.tableId ?: "t${++brainTableCounter}",
+                                frameSeq = ScreenCaptureService.latestFrameSeq.value,
+                                width = dm.widthPixels,
+                                height = dm.heightPixels,
+                                elements = els,
+                            )
+                        )
+                    }
+                    is BrainServerEvent.Say -> {
+                        appendLog("Brain: ${ev.text}")
+                        if (_speakReplies.value) voiceEngine.speak(ev.text)
+                    }
+                    is BrainServerEvent.InkDraw -> {
+                        val els = FreefallAccessibilityService.instance?.snapshotHierarchy(activePrivateScope()) ?: emptyList()
+                        for (line in ev.lines) {
+                            val parsed = CommandParser.parse(line) ?: continue
+                            if (parsed.category == CommandCategory.DRAW) {
+                                executor.execute(parsed, _mode.value, els) { }
+                            }
+                        }
+                    }
+                    is BrainServerEvent.ConfirmRequest -> {
+                        viewModelScope.launch {
+                            val allow = awaitUserConfirmation(ev.command, ev.reason, ev.timeoutSec.coerceIn(5, 120))
+                            brainClient.sendConfirmReply(ev.id, allow)
+                        }
+                    }
+                    is BrainServerEvent.Commands -> {
+                        executeBrainServerLines(ev.lines)
+                    }
+                    is BrainServerEvent.TaskUpdated -> {
+                        appendLog("Brain task [${ev.status}]: ${ev.summary ?: ev.id}")
+                    }
+                    is BrainServerEvent.ProtocolError -> {
+                        appendLog("Brain error (${ev.code}): ${ev.message}")
+                        FloatingCompanionService.updateState(BuddyState.ERROR)
+                    }
+                    is BrainServerEvent.ClockReportEvent -> {
+                        appendLog("Brain clocks: ${ev.line}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun executeBrainServerLines(lines: List<String>) {
+        activeTaskJob?.cancel()
+        activeTaskJob = viewModelScope.launch {
+            val a11y = FreefallAccessibilityService.instance
+            val results = mutableListOf<Pair<String, String>>()
+            try {
+                for (raw in lines) {
+                    val parsed = CommandParser.parse(raw) ?: continue
+                    val els = a11y?.snapshotHierarchy(activePrivateScope()) ?: emptyList()
+                    val focused = els.firstOrNull { it.role == "input" || it.secure }
+                    val audit = safetyGate.inspectAsync(parsed.raw, _mode.value, els, focused)
+
+                    when (audit.level) {
+                        SafetyLevel.DENY -> {
+                            appendLog("Blocked: ${audit.reason}")
+                            results.add(parsed.raw to "denied")
+                            continue
+                        }
+                        SafetyLevel.CONFIRM -> {
+                            if (_mode.value == FreefallMode.DRY_RUN) {
+                                appendLog("Dry-run confirm preview: ${audit.reason}")
+                                results.add(parsed.raw to "dry_run")
+                                continue
+                            }
+                            FloatingCompanionService.updateState(BuddyState.CONFIRMING)
+                            val ok = awaitUserConfirmation(parsed.raw, audit.reason)
+                            if (!ok) {
+                                results.add(parsed.raw to "cancelled")
+                                FloatingCompanionService.updateState(BuddyState.IDLE)
+                                break
+                            }
+                        }
+                        SafetyLevel.ALLOW -> Unit
+                    }
+
+                    val res = executor.execute(parsed, _mode.value, els) { txt ->
+                        appendLog("Freefall: $txt")
+                        if (_speakReplies.value) voiceEngine.speak(txt)
+                    }
+                    results.add(parsed.raw to res.status)
+                    appendLog("[${res.status}] ${parsed.raw}")
+                }
+                brainClient.sendCommandResults(results)
+            } finally {
+                FloatingCompanionService.updateState(BuddyState.IDLE)
+            }
+        }
+    }
+
+    fun setMode(newMode: FreefallMode) {
+        _mode.value = newMode
+        if (newMode != FreefallMode.GUIDE) FloatingCompanionService.clearInk()
+        if (brainClient.connected.value) {
+            brainClient.sendClientState(newMode, activePrivateScope() ?: FreefallAccessibilityService.activePackage.value, _privateMode.value)
+        }
+    }
+
+    fun setProviderType(type: ProviderType) {
+        _providerType.value = type
+    }
+
+    fun togglePrivateMode(enabled: Boolean) {
+        _privateMode.value = enabled
+        if (enabled && _privateTargetPackage.value.isBlank()) {
+            val activePkg = FreefallAccessibilityService.activePackage.value
+            if (activePkg.isNotBlank() && activePkg != getApplication<Application>().packageName) {
+                _privateTargetPackage.value = activePkg
+            }
+        }
+        syncPrivateTargetToServices()
+        if (brainClient.connected.value) {
+            brainClient.sendClientState(_mode.value, activePrivateScope(), enabled)
+        }
+    }
+
+    fun setPrivateTargetPackage(pkg: String) {
+        _privateTargetPackage.value = pkg.trim()
+        syncPrivateTargetToServices()
+    }
+
+    private fun activePrivateScope(): String? =
+        if (_privateMode.value) _privateTargetPackage.value.ifBlank { FreefallAccessibilityService.activePackage.value.ifBlank { null } }
+        else null
+
+    private fun syncPrivateTargetToServices() {
+        val target = if (_privateMode.value) activePrivateScope() else null
+        FreefallAccessibilityService.privateBoundPackage = target
+        ScreenCaptureService.privateTargetPackage = target
+    }
+
+    fun toggleConfirmBeforeCommit(enabled: Boolean) {
+        _confirmBeforeCommit.value = enabled
+        safetyGate.confirmBeforeCommit = enabled
+    }
+
+    fun toggleSpeakReplies(enabled: Boolean) {
+        _speakReplies.value = enabled
+        if (!enabled) voiceEngine.stopSpeaking()
+    }
+
+    fun toggleMemoryEnabled(enabled: Boolean) {
+        _memoryEnabled.value = enabled
+    }
+
+    fun completeOnboarding() {
+        _onboardingDone.value = true
+    }
+
+    fun saveGeminiKey(key: String) {
+        vault.saveGeminiKey(key)
+        if (key.isNotBlank() && _providerType.value == ProviderType.OFFLINE) {
+            _providerType.value = ProviderType.GEMINI
+        }
+    }
+
+    fun hasGeminiKey(): Boolean = vault.getGeminiKey().isNotBlank()
+
+    fun saveOpenAiConfig(endpoint: String, model: String, key: String) {
+        vault.saveOpenAiConfig(endpoint, model, key)
+    }
+
+    fun saveBrainConfig(url: String, ownerToken: String) {
+        _brainUrl.value = url.trim()
+        vault.saveBrainOwnerToken(ownerToken)
+    }
+
+    fun connectBrain() {
+        brainClient.connect(_brainUrl.value, vault.getBrainOwnerToken(), _mode.value)
+    }
+
+    fun disconnectBrain() {
+        brainClient.disconnect()
+    }
+
+    fun toggleVoiceListening() {
+        if (voiceEngine.status.value == VoiceStatus.LISTENING || voiceEngine.status.value == VoiceStatus.PROCESSING) {
+            voiceEngine.cancelListening()
+            FloatingCompanionService.updateState(BuddyState.IDLE)
+        } else {
+            FloatingCompanionService.updateState(BuddyState.LISTENING)
+            voiceEngine.startListening()
+        }
+    }
+
+    fun approveConfirmation(allow: Boolean) {
+        confirmDeferred?.complete(allow)
+        confirmDeferred = null
+        _pendingConfirm.value = null
+        FloatingCompanionService.setConfirmPrompt(null)
+    }
+
+    fun submitPrompt(prompt: String) {
+        val trimmed = Redact.scrub(prompt.trim())
+        if (trimmed.isEmpty()) return
+        appendLog("You: $trimmed")
+        _candidateRoutine.value = null
+
+        val activePkg = FreefallAccessibilityService.activePackage.value.ifEmpty { "android.launcher" }
+        val activeName = FreefallAccessibilityService.activeAppName.value.ifEmpty { "Launcher" }
+
+        // If Brain WebSocket is explicitly selected and connected, stream via Freefall Protocol v1
+        if (_providerType.value == ProviderType.BRAIN_WS) {
+            if (!brainClient.connected.value) {
+                appendLog("Brain WebSocket not connected — connect in Providers tab or switch to Gemini/Offline.")
+                FloatingCompanionService.updateState(BuddyState.ERROR)
+                return
+            }
+            val a11y = FreefallAccessibilityService.instance
+            val els = a11y?.snapshotHierarchy(activePrivateScope()) ?: emptyList()
+            val dm = getApplication<Application>().resources.displayMetrics
+            brainClient.sendClientState(_mode.value, activePkg, _privateMode.value)
+            brainClient.sendAxElements(
+                ElementTableSnapshot(
+                    tableId = "t${++brainTableCounter}",
+                    frameSeq = ScreenCaptureService.latestFrameSeq.value,
+                    width = dm.widthPixels,
+                    height = dm.heightPixels,
+                    elements = els,
+                )
+            )
+            if (PrivacyPolicy.canTransmitScreenshotToCloud(_privateMode.value)) {
+                ScreenCaptureService.instance?.captureGuardedFrame(_privateMode.value)?.let { frame ->
+                    brainClient.sendMediaFrame(BinaryCodec.KIND_IMAGE, frame.width, frame.height, frame.jpegBytes, _privateMode.value)
+                }
+            }
+            brainClient.sendTextPrompt(trimmed)
+            FloatingCompanionService.updateState(BuddyState.THINKING)
+            return
+        }
+
+        val provider: PlannerProvider = when (_providerType.value) {
+            ProviderType.GEMINI -> GeminiPlannerProvider(vault)
+            ProviderType.OPENAI_COMPATIBLE -> OpenAICompatiblePlannerProvider(vault)
+            ProviderType.OFFLINE, ProviderType.BRAIN_WS -> OfflineRulePlannerProvider()
+        }
+
+        activeTaskJob?.cancel()
+        activeTaskJob = viewModelScope.launch {
+            try {
+                val a11y = FreefallAccessibilityService.instance
+                val outcome = brainLoop.runTask(
+                    userPrompt = trimmed,
+                    mode = _mode.value,
+                    provider = provider,
+                    activePackage = activePkg,
+                    activeAppName = activeName,
+                    privateMode = _privateMode.value,
+                    memoryEnabled = _memoryEnabled.value,
+                    captureFrame = { ScreenCaptureService.instance?.captureGuardedFrame(_privateMode.value) },
+                    snapshotElements = { a11y?.snapshotHierarchy(activePrivateScope()) ?: emptyList() },
+                    awaitConfirmation = { cmd, reason -> awaitUserConfirmation(cmd, reason) },
+                    onLog = { line -> appendLog(line) },
+                    onSpeak = { txt ->
+                        appendLog("Freefall: $txt")
+                        if (_speakReplies.value) voiceEngine.speak(txt)
+                    },
+                    recentHistory = recentHistory.takeLast(6),
+                )
+
+                recentHistory.add(trimmed to outcome.summary)
+                while (recentHistory.size > 12) recentHistory.removeAt(0)
+
+                _clocks.value = (listOf(outcome.clockReport) + _clocks.value).take(20)
+                _memoryFacts.value = notesMemory.getMemory()
+
+                if (outcome.ok && _privateMode.value && _mode.value != FreefallMode.DRY_RUN && _mode.value != FreefallMode.GUIDE) {
+                    _candidateRoutine.value = routinesStore.buildCandidate(
+                        prompt = trimmed,
+                        appPackage = activePkg,
+                        appName = activeName,
+                        executedSteps = outcome.executedSteps,
+                        privateMode = _privateMode.value,
+                    )
+                }
+            } catch (_: CancellationException) {
+                appendLog("Task cancelled.")
+            }
+        }
+    }
+
+    fun saveCandidateRoutine(customName: String) {
+        val cand = _candidateRoutine.value ?: return
+        val clean = customName.trim().ifEmpty { cand.suggestedName }
+        routinesStore.save(
+            SavedRoutine(
+                id = cand.id,
+                name = clean,
+                appPackage = cand.appPackage,
+                appName = cand.appName,
+                steps = cand.steps,
+            )
+        )
+        _savedRoutines.value = routinesStore.loadAll()
+        _candidateRoutine.value = null
+        appendLog("Saved routine '$clean' (${cand.steps.size} steps).")
+    }
+
+    fun dismissCandidateRoutine() {
+        _candidateRoutine.value = null
+    }
+
+    fun renameRoutine(id: String, newName: String) {
+        routinesStore.rename(id, newName)
+        _savedRoutines.value = routinesStore.loadAll()
+    }
+
+    fun deleteRoutine(id: String) {
+        routinesStore.delete(id)
+        _savedRoutines.value = routinesStore.loadAll()
+    }
+
+    fun runRoutine(routine: SavedRoutine) {
+        submitPrompt("run ${routine.name}")
+    }
+
+    fun addAppNote(noteText: String) {
+        val pkg = FreefallAccessibilityService.activePackage.value.ifEmpty { "android.launcher" }
+        val appName = FreefallAccessibilityService.activeAppName.value.ifEmpty { "Launcher" }
+        if (notesMemory.addNote(pkg, appName, noteText)) {
+            _notesBuckets.value = notesMemory.allNoteBuckets()
+            appendLog("Saved note for $appName.")
+        } else {
+            appendLog("Skipped note (empty or contains blocked credential text).")
+        }
+    }
+
+    fun removeAppNote(appPackage: String, index: Int) {
+        notesMemory.removeNote(appPackage, index)
+        _notesBuckets.value = notesMemory.allNoteBuckets()
+    }
+
+    fun clearMemory() {
+        notesMemory.clearMemory()
+        _memoryFacts.value = emptyList()
+        appendLog("Cleared saved Freefall memory.")
+    }
+
+    private suspend fun awaitUserConfirmation(cmd: String, reason: String, timeoutSec: Int = 60): Boolean {
+        confirmDeferred?.cancel()
+        val deferred = CompletableDeferred<Boolean>()
+        confirmDeferred = deferred
+
+        var approved = false
+        for (sec in timeoutSec downTo 1) {
+            if (deferred.isCompleted) {
+                approved = deferred.await()
+                break
+            }
+            _pendingConfirm.value = PendingConfirmation(cmd, reason, sec)
+            FloatingCompanionService.setConfirmPrompt(OverlayConfirmPrompt(cmd, reason, sec))
+            delay(1000L)
+        }
+        if (deferred.isCompleted) {
+            approved = deferred.await()
+        }
+        _pendingConfirm.value = null
+        FloatingCompanionService.setConfirmPrompt(null)
+        confirmDeferred = null
+        return approved
+    }
+
+    private fun appendLog(entry: String) {
+        val safe = PrivacyPolicy.safeLogMessage(entry, _privateMode.value)
+        _transcriptLog.value = (listOf(safe) + _transcriptLog.value).take(50)
+    }
+
+    override fun onCleared() {
+        FloatingCompanionService.onMicTapListener = null
+        FloatingCompanionService.onConfirmReplyListener = null
+        voiceEngine.release()
+        brainClient.release()
+        super.onCleared()
+    }
+}
