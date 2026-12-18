@@ -6,6 +6,7 @@ import ai.freefall.android.net.isLocalLoopbackEndpoint
 import ai.freefall.android.net.OfflineRulePlannerProvider
 import ai.freefall.android.net.PlanChunk
 import ai.freefall.android.net.PlanRequest
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
