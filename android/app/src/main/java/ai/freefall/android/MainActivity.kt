@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
                 val onboardingDone by vm.onboardingDone.collectAsState()
                 val a11yGranted by FreefallAccessibilityService.isConnected.collectAsState()
                 val captureActive by ScreenCaptureService.isActive.collectAsState()
+                val overlayActive by FloatingCompanionService.overlayActive.collectAsState()
 
                 var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
                 var ignoringBatteryOpt by remember { mutableStateOf(DeviceCompatibility.isIgnoringBatteryOptimizations(this)) }
@@ -96,7 +97,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val startOverlayAction: () -> Unit = {
-                    if (Settings.canDrawOverlays(this)) {
+                    if (overlayActive) {
+                        stopService(Intent(this, FloatingCompanionService::class.java))
+                    } else if (Settings.canDrawOverlays(this)) {
                         startForegroundService(Intent(this, FloatingCompanionService::class.java))
                     } else {
                         startActivity(DeviceCompatibility.openOverlayPermissionIntent(this))
