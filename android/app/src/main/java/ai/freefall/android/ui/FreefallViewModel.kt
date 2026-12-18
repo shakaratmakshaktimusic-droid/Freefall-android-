@@ -135,8 +135,9 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
             voiceEngine.stopSpeaking()
             if (brainClient.connected.value) {
                 brainClient.sendInputNack("escape")
+                brainClient.disconnect()
             }
-            appendLog("KillSwitch triggered — cancelled active task, stopped speech & cleared ink.")
+            appendLog("KillSwitch triggered — cancelled active task, stopped speech, disconnected Brain & cleared ink.")
         }
 
         FloatingCompanionService.onMicTapListener = { toggleVoiceListening() }
@@ -168,6 +169,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     private fun observeBrainEvents() {
         viewModelScope.launch {
             brainClient.events.collect { ev ->
+                if (brainClient.connectionState.value == BrainConnectionState.DISCONNECTED && ev !is BrainServerEvent.SessionCreated) return@collect
                 if (_privateMode.value && ev !is BrainServerEvent.SessionCreated) return@collect
                 when (ev) {
                     is BrainServerEvent.SessionCreated -> {
@@ -227,6 +229,10 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun executeBrainServerLines(lines: List<String>) {
+        if (!brainClient.connected.value) {
+            appendLog("Ignored remote Brain commands after WebSocket disconnect.")
+            return
+        }
         if (_privateMode.value) {
             appendLog("Ignored remote Brain commands while Private Mode is active.")
             return

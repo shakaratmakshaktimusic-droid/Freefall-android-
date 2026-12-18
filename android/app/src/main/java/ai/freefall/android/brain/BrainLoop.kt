@@ -219,8 +219,17 @@ class BrainLoop(
         val infMs = (totalMs - obsMs - netMs).coerceAtLeast(0L)
 
         // Check post-run note command to save safe preferences
-        executedPairs.firstOrNull { it.first.verb == "note" }?.first?.text?.let { noteTxt ->
-            notesAndMemory.addMemory(noteTxt, privateMode)
+        val memoryNote = executedPairs.firstOrNull { it.first.verb == "note" }?.first?.text
+        if (memoryNote != null) {
+            when {
+                !memoryEnabled -> onLog("Personal memory is disabled; note was not saved.")
+                mode == FreefallMode.DRY_RUN || mode == FreefallMode.GUIDE ->
+                    onLog("Note previewed; memory is not saved in ${mode.name.lowercase()} mode.")
+                else -> {
+                    val saved = notesAndMemory.addMemory(memoryNote, privateMode)
+                    if (!saved) onLog("Memory note was not saved (Private Mode or sensitive content).")
+                }
+            }
         }
 
         val outcomeSummary = executedPairs.lastOrNull()?.first?.text ?: lastCommandText

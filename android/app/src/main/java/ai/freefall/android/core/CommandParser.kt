@@ -16,15 +16,16 @@ data class ParsedCommand(
 
 object CommandParser {
     val drawVerbs = setOf(
-        "box", "highlight", "circle", "ellipse", "line", "arrow", "stroke",
+        "box", "highlight", "circle", "ellipse", "line", "arrow", "stroke", "point",
         "step", "label", "card", "text", "pen", "marker", "erase", "clear", "answer"
     )
+    // Android does not expose a desktop pointer or persistent mouse-button hold/release.
     val actionVerbs = setOf(
-        "move", "click", "double", "right", "triple", "drag", "swipe", "scroll",
-        "type", "press", "focus", "key", "hotkey", "hold", "release",
+        "click", "double", "right", "drag", "swipe", "scroll",
+        "type", "press", "focus", "key", "hotkey",
         "open", "close", "quit", "wait", "inspect", "copy"
     )
-    val speechAndMetaVerbs = setOf("say", "done", "task", "note", "point", "need", "ink")
+    val speechAndMetaVerbs = setOf("say", "done", "note")
 
     private val verbAliases = mapOf(
         "doubleclick" to "double",

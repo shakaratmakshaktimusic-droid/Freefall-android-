@@ -105,6 +105,23 @@ class CommandExecutor(
             FloatingCompanionService.updateState(BuddyState.DONE)
             return ExecutionResult(true, "ok", parsed.text ?: "Done")
         }
+        if (parsed.verb == "inspect") {
+            val visible = elements.asSequence()
+                .filter { it.label.isNotBlank() }
+                .take(12)
+                .joinToString("; ") { "${it.role}: ${it.label.take(48)}" }
+            val summary = if (visible.isBlank()) "No accessible controls are visible in the current app."
+                else "Visible controls: $visible"
+            onSpeak(summary)
+            return ExecutionResult(true, "ok", summary)
+        }
+        if (parsed.verb == "note") {
+            return when (mode) {
+                FreefallMode.GUIDE -> ExecutionResult(false, "blocked", "Guide mode does not save personal memory")
+                FreefallMode.DRY_RUN -> ExecutionResult(true, "dry_run", "Dry-run preview (note not saved)")
+                else -> ExecutionResult(true, "ok", "Personal memory note accepted")
+            }
+        }
 
         // 2. Guide Ink verbs (allowed in GUIDE, DRY_RUN, DRIVE)
         if (parsed.category == CommandCategory.DRAW) {
@@ -259,8 +276,12 @@ class CommandExecutor(
                 return ExecutionResult(true, "ok", "Cleared ink canvas")
             }
             "erase" -> {
-                parsed.options["id"]?.let(onInkErase)
-                return ExecutionResult(true, "ok", "Erased drawing")
+                val id = parsed.options["id"] ?: FloatingCompanionService.inkShapes.value.lastOrNull()?.id
+                if (id != null) {
+                    onInkErase(id)
+                    return ExecutionResult(true, "ok", "Erased drawing")
+                }
+                return ExecutionResult(false, "unsupported", "No drawing is available to erase")
             }
         }
         val refEl = parsed.elementRef?.let { ref -> elements.firstOrNull { it.id == ref } }

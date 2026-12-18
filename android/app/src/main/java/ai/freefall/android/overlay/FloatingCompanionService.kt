@@ -457,6 +457,7 @@ class FloatingCompanionService : Service() {
                 val py2 = shape.y2 * height
                 when (shape.verb) {
                     "circle" -> canvas.drawCircle(px1, py1, 70f, inkPaint)
+                    "point" -> canvas.drawCircle(px1, py1, 16f, inkPaint)
                     "box", "highlight" -> {
                         val l = minOf(px1, px2)
                         val t = minOf(py1, py2)
@@ -471,7 +472,7 @@ class FloatingCompanionService : Service() {
                         val b = maxOf(py1, py2).coerceAtLeast(t + 60f)
                         canvas.drawOval(RectF(l, t, r, b), inkPaint)
                     }
-                    "line", "arrow" -> {
+                    "line", "arrow", "stroke", "pen", "marker" -> {
                         canvas.drawLine(px1, py1, px2, py2, inkPaint)
                         if (shape.verb == "arrow") {
                             val angle = atan2((py2 - py1).toDouble(), (px2 - px1).toDouble())

@@ -61,7 +61,7 @@ object PromptBuilder {
             FreefallMode.GUIDE -> """
                 GUIDE MODE IS ACTIVE (READ-ONLY):
                 You MUST NOT emit press, click, double, drag, swipe, scroll, type, key, hotkey, open, close, quit, or copy.
-                Emit ONLY drawing lines (circle, box, arrow, step, label, card, answer, clear) + say "..." + done.
+                Emit ONLY drawing lines (circle, point, box, ellipse, line, arrow, stroke, pen, marker, step, label, card, answer, clear, erase) + say "..." + done.
             """.trimIndent()
             FreefallMode.DRY_RUN -> """
                 DRY-RUN MODE IS ACTIVE:
@@ -85,9 +85,9 @@ object PromptBuilder {
         return """
             You are Freefall operating an Android device. Output ONE command line per line. No prose, no markdown fences.
             Action verbs:
-              press #N | focus #N | type #N "text" | click X Y | double X Y | swipe X1 Y1 X2 Y2 | scroll 0 DY | key android_back|android_home|android_recents|android_notifications | open "AppName" | wait MS | say "brief reply" | done "summary"
+              press #N | focus #N | type #N "text" | click X Y | double X Y | swipe X1 Y1 X2 Y2 | scroll 0 DY | key android_back|android_home|android_recents|android_notifications | open "AppName" | inspect | note "safe preference" | wait MS | say "brief reply" | done "summary"
             Guide / Draw verbs (0..1000 grid or #N):
-              circle #N color=orange keep | box #N color=blue keep | arrow X1 Y1 X2 Y2 color=orange keep | step K #N "label" color=orange keep | label #N "text" | card X Y "text" keep | clear
+              circle #N color=orange keep | point X Y | box #N color=blue keep | ellipse X1 Y1 X2 Y2 | line X1 Y1 X2 Y2 | arrow X1 Y1 X2 Y2 color=orange keep | stroke X1 Y1 X2 Y2 | pen X1 Y1 X2 Y2 | marker X1 Y1 X2 Y2 | step K #N "label" color=orange keep | label #N "text" | card X Y "text" keep | clear | erase
             Emit at most 6 commands per turn, then wait for the updated screen state.
             $modeRules$privRule
         """.trimIndent()

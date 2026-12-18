@@ -2,6 +2,7 @@ package ai.freefall.android
 
 import ai.freefall.android.brain.StreamGuard
 import ai.freefall.android.core.*
+import ai.freefall.android.net.isLocalLoopbackEndpoint
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,6 +27,22 @@ class FreefallCoreTests {
         assertFalse(PrivacyPolicy.canCaptureApp(privateMode = true, allowedPackage = null, activePackage = "com.example.app"))
         assertFalse(PrivacyPolicy.canCaptureApp(privateMode = true, allowedPackage = "com.example.target", activePackage = "com.example.other"))
         assertTrue(PrivacyPolicy.canCaptureApp(privateMode = true, allowedPackage = "com.example.target", activePackage = "com.example.target"))
+    }
+
+    @Test
+    fun androidParserOnlyAcceptsSupportedNativeActions() {
+        assertNull(CommandParser.parse("move 500 500"))
+        assertNull(CommandParser.parse("triple 500 500"))
+        assertNull(CommandParser.parse("hold #4"))
+        assertNull(CommandParser.parse("release #4"))
+        assertNull(CommandParser.parse("task start"))
+        assertNull(CommandParser.parse("need more context"))
+        assertEquals(CommandCategory.ACTION, CommandParser.parse("inspect")?.category)
+        assertEquals(CommandCategory.META, CommandParser.parse("""note "Remember compact layout"""")?.category)
+        assertEquals(CommandCategory.DRAW, CommandParser.parse("point 500 500")?.category)
+        assertEquals(CommandCategory.DRAW, CommandParser.parse("stroke 100 100 500 500")?.category)
+        assertEquals(CommandCategory.DRAW, CommandParser.parse("pen 100 100 500 500")?.category)
+        assertEquals(CommandCategory.DRAW, CommandParser.parse("marker 100 100 500 500")?.category)
     }
 
     @Test
