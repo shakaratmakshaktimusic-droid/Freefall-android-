@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 
 enum class ProviderType(val label: String) {
     GEMINI("Gemini (Direct SSE)"),
+    ANTHROPIC("Anthropic (Direct SSE)"),
     OPENAI_COMPATIBLE("OpenAI-Compatible (OpenAI / OpenRouter / Ollama)"),
     BRAIN_WS("Freefall Brain WebSocket"),
     OFFLINE("Offline (Instant + Local Rules)"),
@@ -64,6 +65,7 @@ class CredentialVault(context: Context) {
 
     init {
         getGeminiKey().takeIf { it.isNotBlank() }?.let(Redact::registerSecret)
+        getAnthropicKey().takeIf { it.isNotBlank() }?.let(Redact::registerSecret)
         getOpenAiKey().takeIf { it.isNotBlank() }?.let(Redact::registerSecret)
         getBrainOwnerToken().takeIf { it.isNotBlank() }?.let(Redact::registerSecret)
     }
@@ -75,6 +77,24 @@ class CredentialVault(context: Context) {
     }
 
     fun getGeminiKey(): String = prefs.getString("gemini_api_key", "").orEmpty()
+
+    fun saveGeminiModel(model: String) {
+        prefs.edit().putString("gemini_model", model.trim().ifEmpty { "gemini-2.5-flash" }).apply()
+    }
+
+    fun getGeminiModel(): String = prefs.getString("gemini_model", "gemini-2.5-flash").orEmpty()
+
+    fun saveAnthropicConfig(model: String, apiKey: String) {
+        val cleanKey = apiKey.trim()
+        val edit = prefs.edit().putString("anthropic_model", model.trim().ifEmpty { "claude-sonnet-5" })
+        if (cleanKey.isNotBlank()) edit.putString("anthropic_api_key", cleanKey)
+        edit.apply()
+        Redact.registerSecret(cleanKey)
+    }
+
+    fun getAnthropicModel(): String = prefs.getString("anthropic_model", "claude-sonnet-5").orEmpty()
+
+    fun getAnthropicKey(): String = prefs.getString("anthropic_api_key", "").orEmpty()
 
     fun saveOpenAiConfig(endpoint: String, model: String, apiKey: String) {
         val cleanKey = apiKey.trim()
@@ -110,7 +130,7 @@ class CredentialVault(context: Context) {
  */
 class GeminiPlannerProvider(
     private val vault: CredentialVault,
-    private val model: String = "gemini-2.5-flash",
+    private val model: String = vault.getGeminiModel(),
     private val http: OkHttpClient = defaultHttpClient(),
 ) : PlannerProvider {
     override val id: String = "gemini:$model"
@@ -184,6 +204,102 @@ class GeminiPlannerProvider(
             }
         } catch (err: Exception) {
             emit(PlanChunk.Failed(Redact.scrub(err.message ?: "Gemini network request failed")))
+        }
+    }.flowOn(Dispatchers.IO)
+}
+
+/**
+ * Anthropic Messages API streaming adapter.
+ * Credentials stay in the encrypted credential vault and are sent to Anthropic only
+ * when this provider is explicitly selected and used.
+ */
+class AnthropicPlannerProvider(
+    private val vault: CredentialVault,
+    private val http: OkHttpClient = defaultHttpClient(),
+) : PlannerProvider {
+    override val id: String = "anthropic:${vault.getAnthropicModel()}"
+    override val supportsVision: Boolean = true
+
+    override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+        if (request.privateMode) {
+            emit(PlanChunk.Failed("Private Mode blocks remote planners. Switch to Offline Rules or disable Private Mode."))
+            return@flow
+        }
+        val key = vault.getAnthropicKey()
+        if (key.isBlank()) {
+            emit(PlanChunk.Failed("Anthropic API key is not configured in Settings."))
+            return@flow
+        }
+
+        val content = JSONArray()
+        if (!request.screenshotBase64.isNullOrBlank()) {
+            content.put(JSONObject().apply {
+                put("type", "image")
+                put("source", JSONObject().apply {
+                    put("type", "base64")
+                    put("media_type", "image/jpeg")
+                    put("data", request.screenshotBase64)
+                })
+            })
+        }
+        content.put(JSONObject().put("type", "text").put("text", request.userMessage))
+
+        val payload = JSONObject().apply {
+            put("model", vault.getAnthropicModel())
+            put("max_tokens", 4096)
+            put("stream", true)
+            put("system", request.systemPrompt)
+            put("messages", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("content", content)
+            }))
+        }
+
+        val req = Request.Builder()
+            .url("https://api.anthropic.com/v1/messages")
+            .addHeader("x-api-key", key)
+            .addHeader("anthropic-version", "2023-06-01")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        try {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    emit(PlanChunk.Failed(Redact.scrub("Anthropic HTTP ${resp.code}: ${resp.message}")))
+                    return@flow
+                }
+                val stream = resp.body?.byteStream() ?: run {
+                    emit(PlanChunk.Failed("Empty response body from Anthropic."))
+                    return@flow
+                }
+                BufferedReader(InputStreamReader(stream)).use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val raw = line.removePrefix("data:").trim()
+                        if (raw.isEmpty() || raw == "[DONE]") continue
+                        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                        when (obj.optString("type")) {
+                            "content_block_delta" -> {
+                                val delta = obj.optJSONObject("delta")
+                                if (delta?.optString("type") == "text_delta") {
+                                    delta.optString("text").takeIf { it.isNotEmpty() }?.let {
+                                        emit(PlanChunk.TextDelta(it))
+                                    }
+                                }
+                            }
+                            "error" -> {
+                                val message = obj.optJSONObject("error")?.optString("message").orEmpty()
+                                emit(PlanChunk.Failed(Redact.scrub(message.ifBlank { "Anthropic stream error." })))
+                                return@flow
+                            }
+                        }
+                    }
+                }
+                emit(PlanChunk.Completed)
+            }
+        } catch (err: Exception) {
+            emit(PlanChunk.Failed(Redact.scrub(err.message ?: "Anthropic network request failed")))
         }
     }.flowOn(Dispatchers.IO)
 }

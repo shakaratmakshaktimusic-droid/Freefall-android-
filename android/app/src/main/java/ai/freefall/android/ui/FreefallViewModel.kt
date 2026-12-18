@@ -37,6 +37,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     val vault = CredentialVault(app)
     private val settingsPrefs = app.getSharedPreferences("freefall_settings", android.content.Context.MODE_PRIVATE)
+    private val historyPrefs = app.getSharedPreferences("freefall_history", android.content.Context.MODE_PRIVATE)
     val voiceEngine = VoiceEngine(app)
     val brainClient = BrainClient()
 
@@ -49,7 +50,11 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
             .getOrDefault(FreefallMode.DRY_RUN)
     private fun restoredProvider(): ProviderType {
         if (restoredPrivateMode) return ProviderType.OFFLINE
-        val fallback = if (vault.getGeminiKey().isNotBlank()) ProviderType.GEMINI else ProviderType.OFFLINE
+        val fallback = when {
+            vault.getGeminiKey().isNotBlank() -> ProviderType.GEMINI
+            vault.getAnthropicKey().isNotBlank() -> ProviderType.ANTHROPIC
+            else -> ProviderType.OFFLINE
+        }
         return runCatching { ProviderType.valueOf(settingsPrefs.getString("provider_type", fallback.name) ?: fallback.name) }
             .getOrDefault(fallback)
     }
@@ -72,6 +77,9 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     private val _speakReplies = MutableStateFlow(settingsPrefs.getBoolean("speak_replies", true))
     val speakReplies: StateFlow<Boolean> = _speakReplies.asStateFlow()
 
+    private val _speechRate = MutableStateFlow(settingsPrefs.getFloat("speech_rate", 1.0f).coerceIn(0.6f, 1.8f))
+    val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
+
     private val _memoryEnabled = MutableStateFlow(settingsPrefs.getBoolean("memory_enabled", true))
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
 
@@ -81,7 +89,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     private val _brainUrl = MutableStateFlow(settingsPrefs.getString("brain_url", "ws://10.0.2.2:8765/v1/session").orEmpty())
     val brainUrl: StateFlow<String> = _brainUrl.asStateFlow()
 
-    private val _transcriptLog = MutableStateFlow<List<String>>(emptyList())
+    private val _transcriptLog = MutableStateFlow(loadPersistedHistory())
     val transcriptLog: StateFlow<List<String>> = _transcriptLog.asStateFlow()
 
     private val _clocks = MutableStateFlow<List<ClockReport>>(emptyList())
@@ -183,7 +191,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     is BrainServerEvent.Say -> {
                         appendLog("Brain: ${ev.text}")
-                        if (_speakReplies.value) voiceEngine.speak(ev.text)
+                        if (_speakReplies.value) voiceEngine.speak(ev.text, rate = _speechRate.value)
                     }
                     is BrainServerEvent.InkDraw -> {
                         val els = FreefallAccessibilityService.instance?.snapshotHierarchy(activePrivateScope()) ?: emptyList()
@@ -259,7 +267,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
                     val res = executor.execute(parsed, _mode.value, els) { txt ->
                         appendLog("Freefall: $txt")
-                        if (_speakReplies.value) voiceEngine.speak(txt)
+                        if (_speakReplies.value) voiceEngine.speak(txt, rate = _speechRate.value)
                     }
                     results.add(parsed.raw to res.status)
                     appendLog("[${res.status}] ${parsed.raw}")
@@ -291,6 +299,9 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePrivateMode(enabled: Boolean) {
         if (enabled) {
+            _transcriptLog.value = emptyList()
+            _clocks.value = emptyList()
+            recentHistory.clear()
             activeTaskJob?.cancel()
             activeTaskJob = null
             confirmDeferred?.complete(false)
@@ -305,6 +316,12 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _privateMode.value = enabled
+        if (!enabled) {
+            // Private-session activity must never be carried into the normal persisted history.
+            _transcriptLog.value = emptyList()
+            _clocks.value = emptyList()
+            recentHistory.clear()
+        }
         settingsPrefs.edit().putBoolean("private_mode", enabled).apply()
         if (enabled && _privateTargetPackage.value.isBlank()) {
             val activePkg = FreefallAccessibilityService.activePackage.value
@@ -351,6 +368,29 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
         settingsPrefs.edit().putBoolean("memory_enabled", enabled).apply()
     }
 
+    fun setSpeechRate(rate: Float) {
+        val clean = rate.coerceIn(0.6f, 1.8f)
+        _speechRate.value = clean
+        settingsPrefs.edit().putFloat("speech_rate", clean).apply()
+    }
+
+    fun clearHistory() {
+        _transcriptLog.value = emptyList()
+        historyPrefs.edit().remove("entries_json").apply()
+        recentHistory.clear()
+        _clocks.value = emptyList()
+    }
+
+    private fun loadPersistedHistory(): List<String> {
+        val raw = historyPrefs.getString("entries_json", null) ?: return emptyList()
+        return runCatching {
+            val array = org.json.JSONArray(raw)
+            (0 until array.length()).mapNotNull { index ->
+                array.optString(index).takeIf(String::isNotBlank)
+            }.take(50)
+        }.getOrDefault(emptyList())
+    }
+
     fun completeOnboarding() {
         _onboardingDone.value = true
         settingsPrefs.edit().putBoolean("onboarding_done", true).apply()
@@ -359,11 +399,24 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     fun saveGeminiKey(key: String) {
         vault.saveGeminiKey(key)
         if (key.isNotBlank() && _providerType.value == ProviderType.OFFLINE) {
-            _providerType.value = ProviderType.GEMINI
+            setProviderType(ProviderType.GEMINI)
         }
     }
 
     fun hasGeminiKey(): Boolean = vault.getGeminiKey().isNotBlank()
+
+    fun hasAnthropicKey(): Boolean = vault.getAnthropicKey().isNotBlank()
+
+    fun saveGeminiModel(model: String) {
+        vault.saveGeminiModel(model)
+    }
+
+    fun saveAnthropicConfig(model: String, key: String) {
+        vault.saveAnthropicConfig(model, key)
+        if (key.isNotBlank() && _providerType.value == ProviderType.OFFLINE) {
+            setProviderType(ProviderType.ANTHROPIC)
+        }
+    }
 
     fun saveOpenAiConfig(endpoint: String, model: String, key: String) {
         vault.saveOpenAiConfig(endpoint, model, key)
@@ -385,6 +438,58 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnectBrain() {
         brainClient.disconnect()
+    }
+
+    fun testSelectedProvider() {
+        if (_privateMode.value) {
+            appendLog("Provider test blocked: Private Mode allows local-only processing.")
+            return
+        }
+        if (_providerType.value == ProviderType.BRAIN_WS) {
+            if (brainClient.connected.value) appendLog("Freefall Brain WebSocket is already connected.")
+            else connectBrain()
+            return
+        }
+        val provider: PlannerProvider = when (_providerType.value) {
+            ProviderType.GEMINI -> GeminiPlannerProvider(vault)
+            ProviderType.ANTHROPIC -> AnthropicPlannerProvider(vault)
+            ProviderType.OPENAI_COMPATIBLE -> OpenAICompatiblePlannerProvider(vault)
+            ProviderType.OFFLINE -> OfflineRulePlannerProvider()
+            ProviderType.BRAIN_WS -> return
+        }
+        val request = PlanRequest(
+            systemPrompt = "You are running a connectivity test. Reply with exactly: Freefall connection successful.",
+            userMessage = "Return exactly: Freefall connection successful.",
+            userPromptRaw = "Return exactly: Freefall connection successful.",
+            mode = FreefallMode.DRY_RUN,
+            appName = "Freefall",
+            elements = emptyList(),
+            screenshotBase64 = null,
+            privateMode = false,
+        )
+        viewModelScope.launch {
+            appendLog("Testing ${_providerType.value.label}…")
+            val response = StringBuilder()
+            var failed = false
+            try {
+                provider.streamPlan(request).collect { chunk ->
+                    when (chunk) {
+                        is PlanChunk.TextDelta -> response.append(chunk.text)
+                        is PlanChunk.Failed -> {
+                            failed = true
+                            appendLog("Provider test failed: ${chunk.message}")
+                        }
+                        PlanChunk.Completed -> Unit
+                    }
+                }
+                if (!failed) {
+                    if (response.isNotEmpty()) appendLog("Provider test response: ${response.toString().take(180)}")
+                    else appendLog("Provider test completed without a text response.")
+                }
+            } catch (err: Exception) {
+                appendLog("Provider test failed: ${Redact.scrub(err.message ?: "unknown error")}")
+            }
+        }
     }
 
     fun toggleVoiceListening() {
@@ -454,6 +559,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
         val provider: PlannerProvider = when (_providerType.value) {
             ProviderType.GEMINI -> GeminiPlannerProvider(vault)
+            ProviderType.ANTHROPIC -> AnthropicPlannerProvider(vault)
             ProviderType.OPENAI_COMPATIBLE -> OpenAICompatiblePlannerProvider(vault)
             ProviderType.OFFLINE, ProviderType.BRAIN_WS -> OfflineRulePlannerProvider()
         }
@@ -585,7 +691,13 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun appendLog(entry: String) {
         val safe = PrivacyPolicy.safeLogMessage(entry, _privateMode.value)
-        _transcriptLog.value = (listOf(safe) + _transcriptLog.value).take(50)
+        val updated = (listOf(safe) + _transcriptLog.value).take(50)
+        _transcriptLog.value = updated
+        if (!_privateMode.value) {
+            val json = org.json.JSONArray()
+            updated.forEach(json::put)
+            historyPrefs.edit().putString("entries_json", json.toString()).apply()
+        }
     }
 
     override fun onCleared() {

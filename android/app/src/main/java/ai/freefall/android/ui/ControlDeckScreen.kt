@@ -71,6 +71,7 @@ fun ControlDeckScreen(
     val privatePkg by vm.privateTargetPackage.collectAsState()
     val confirmBeforeCommit by vm.confirmBeforeCommit.collectAsState()
     val speakReplies by vm.speakReplies.collectAsState()
+    val speechRate by vm.speechRate.collectAsState()
     val memoryEnabled by vm.memoryEnabled.collectAsState()
     val logs by vm.transcriptLog.collectAsState()
     val clocks by vm.clocks.collectAsState()
@@ -88,6 +89,7 @@ fun ControlDeckScreen(
 
     val statusLabel = when (providerType) {
         ProviderType.GEMINI -> if (vm.hasGeminiKey()) "Ready · Gemini" else "Set up Gemini"
+        ProviderType.ANTHROPIC -> if (vm.hasAnthropicKey()) "Ready · Anthropic" else "Set up Anthropic"
         ProviderType.OPENAI_COMPATIBLE -> "OpenAI-compatible"
         ProviderType.OFFLINE -> "Offline rules"
         ProviderType.BRAIN_WS -> when (brainState) {
@@ -352,6 +354,9 @@ fun ControlDeckScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = vm::clearHistory, enabled = logs.isNotEmpty()) { Text("Clear history") }
+                        }
                         val filtered = logs.filter { historyQuery.isBlank() || it.contains(historyQuery, ignoreCase = true) }
                         if (filtered.isEmpty()) {
                             Text(if (logs.isEmpty()) "No tasks yet" else "No activity matches your search", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -406,6 +411,19 @@ fun ControlDeckScreen(
                                             Text("Speak replies")
                                             Text("Read answers aloud.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                    }
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Speech rate")
+                                            Spacer(Modifier.weight(1f))
+                                            Text("${"%.1f".format(speechRate)}×", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Slider(
+                                            value = speechRate,
+                                            onValueChange = vm::setSpeechRate,
+                                            valueRange = 0.6f..1.8f,
+                                            enabled = speakReplies,
+                                        )
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Checkbox(checked = confirmBeforeCommit, onCheckedChange = vm::toggleConfirmBeforeCommit)
@@ -618,6 +636,9 @@ private fun ProvidersPanel(
     val privateMode by vm.privateMode.collectAsState()
     val brainUrlState by vm.brainUrl.collectAsState()
     var geminiKey by remember { mutableStateOf("") }
+    var geminiModel by remember { mutableStateOf(vm.vault.getGeminiModel()) }
+    var anthropicKey by remember { mutableStateOf("") }
+    var anthropicModel by remember { mutableStateOf(vm.vault.getAnthropicModel()) }
     var openAiEndpoint by remember { mutableStateOf(vm.vault.getOpenAiEndpoint()) }
     var openAiModel by remember { mutableStateOf(vm.vault.getOpenAiModel()) }
     var openAiKey by remember { mutableStateOf("") }
@@ -652,10 +673,22 @@ private fun ProvidersPanel(
                 FreefallColors.Hold,
             )
         }
+        Text(
+            "Not yet ported from desktop Freefall: Codex sign-in, MCP server, Realtime/Live voice, local Whisper STT, and benchmark-based automatic model selection.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         HorizontalDivider()
 
         Text("Gemini Direct SSE", fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(
+            value = geminiModel,
+            onValueChange = { geminiModel = it },
+            label = { Text("Gemini Model ID") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
         OutlinedTextField(
             value = geminiKey,
             onValueChange = { geminiKey = it },
@@ -665,15 +698,39 @@ private fun ProvidersPanel(
             modifier = Modifier.fillMaxWidth(),
         )
         Button(onClick = {
+            vm.saveGeminiModel(geminiModel)
             if (geminiKey.isNotBlank()) {
                 vm.saveGeminiKey(geminiKey)
                 geminiKey = ""
             }
-        }) { Text("Save Gemini Key") }
+        }) { Text("Save Gemini Settings") }
 
         HorizontalDivider()
 
-        Text("OpenAI-Compatible (OpenAI / OpenRouter / Local Ollama)", fontWeight = FontWeight.SemiBold)
+        Text("Anthropic Direct SSE", fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(
+            value = anthropicModel,
+            onValueChange = { anthropicModel = it },
+            label = { Text("Anthropic Model ID (e.g. claude-sonnet-5)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = anthropicKey,
+            onValueChange = { anthropicKey = it },
+            label = { Text(if (vm.hasAnthropicKey()) "Replace Anthropic Key (Saved)" else "Anthropic API Key") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(onClick = {
+            vm.saveAnthropicConfig(anthropicModel, anthropicKey)
+            anthropicKey = ""
+        }) { Text("Save Anthropic Settings") }
+
+        HorizontalDivider()
+
+        Text("OpenAI-Compatible (OpenAI / OpenRouter / Ollama / LM Studio / vLLM)", fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = openAiEndpoint,
             onValueChange = { openAiEndpoint = it },
@@ -701,6 +758,14 @@ private fun ProvidersPanel(
         }
 
         HorizontalDivider()
+
+        Text("Offline is deterministic local rules, not a downloadable local LLM.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Provider test sends one short prompt; cloud providers may bill it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(
+            onClick = vm::testSelectedProvider,
+            enabled = !privateMode,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Test selected provider") }
 
         Text("Freefall Brain WebSocket (Protocol v1)", fontWeight = FontWeight.SemiBold)
         Text("Status: $brainState", color = MaterialTheme.colorScheme.secondary)
