@@ -263,7 +263,7 @@ class FreefallIntegrationTests {
         val btn = AxElement(id = 1, role = "button", label = "Continue", bounds = listOf(200, 500, 600, 80))
         val provider = MultiTurnPlannerProvider(
             listOf(
-                listOf("press #1", "done \"Opened the requested screen.\""),
+                listOf("press #1", "press #1", "done \"Opened the requested screen.\""),
                 listOf("done \"Verified the screen after the click.\""),
             )
         )
