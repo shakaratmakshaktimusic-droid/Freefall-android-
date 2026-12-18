@@ -4,6 +4,7 @@ import ai.freefall.android.audio.VoiceStatus
 import ai.freefall.android.core.BuddyState
 import ai.freefall.android.core.FreefallMode
 import ai.freefall.android.core.KillSwitch
+import ai.freefall.android.net.ProviderType
 import ai.freefall.android.overlay.FloatingCompanionService
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -65,6 +66,8 @@ fun FreefallHomeScreen(
     vm: FreefallViewModel,
     connectionLabel: String,
     connectionColor: Color,
+    accessibilityGranted: Boolean,
+    captureActive: Boolean,
     overlayGranted: Boolean,
     overlayActive: Boolean,
     onToggleOverlay: () -> Unit,
@@ -255,6 +258,23 @@ fun FreefallHomeScreen(
                 }
                 ModeSelector(mode = mode, onSelect = vm::setMode)
                 Text(modeDescription(mode), fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (mode == FreefallMode.DRY_RUN) {
+                    InlineNotice("Preview mode is active. Freefall will plan actions but will not operate the phone. Choose Drive or Background when you are ready to act.", FreefallColors.Hold)
+                }
+                if (provider == ProviderType.OFFLINE) {
+                    InlineNotice("Offline Rules is limited to simple, clearly matched controls. It is not a general-purpose AI agent. Configure an AI planner in Settings → Models for natural-language tasks.", FreefallColors.Hold)
+                }
+                if ((mode == FreefallMode.DRIVE || mode == FreefallMode.BACKGROUND || mode == FreefallMode.GUIDE) && !accessibilityGranted) {
+                    InlineNotice("Android Accessibility is not enabled. Freefall cannot read controls or perform actions until you enable it in Settings.", FreefallColors.Cutaway)
+                } else if ((mode == FreefallMode.DRIVE || mode == FreefallMode.BACKGROUND) && !captureActive) {
+                    InlineNotice("Screen sharing is off. Freefall can use accessible labels, but visual screen understanding is limited until you grant screen sharing.", FreefallColors.Hold)
+                }
+                if (provider == ProviderType.GEMINI && !vm.hasGeminiKey()) {
+                    InlineNotice("Gemini is selected but no API key is saved. Add a key in Settings → Models before submitting a task.", FreefallColors.Cutaway)
+                }
+                if (provider == ProviderType.ANTHROPIC && !vm.hasAnthropicKey()) {
+                    InlineNotice("Anthropic is selected but no API key is saved. Add a key in Settings → Models before submitting a task.", FreefallColors.Cutaway)
+                }
             }
 
             pending?.let { confirm ->
