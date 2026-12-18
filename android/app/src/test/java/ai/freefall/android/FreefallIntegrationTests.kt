@@ -249,4 +249,182 @@ class FreefallIntegrationTests {
         assertFalse("Cancelled confirmation should terminate pipeline", outcome.ok)
         assertTrue("Cancelled action must not reach automation backend", backend.actions.isEmpty())
     }
+
+    @Test
+    fun agentReobservesAndVerifiesBeforeAcceptingCompletion() = runTest {
+        val backend = FakeAutomationBackend()
+        val executor = CommandExecutor(dummyContext, backend)
+        val loop = BrainLoop(
+            safetyGate = SafetyGate(confirmBeforeCommit = false),
+            executor = executor,
+            routinesStore = RoutinesStore(InMemoryRoutineRepository()),
+            notesAndMemory = AppNotesAndMemory(InMemoryNotesMemoryRepository()),
+        )
+        val provider = MultiTurnPlannerProvider(
+            listOf(
+                listOf("click 500 500", "done \"Opened the requested screen.\""),
+                listOf("done \"Verified the screen after the click.\""),
+            )
+        )
+
+        val outcome = loop.runTask(
+            userPrompt = "open the requested screen",
+            mode = FreefallMode.DRIVE,
+            provider = provider,
+            activePackage = "com.example.app",
+            activeAppName = "Example",
+            privateMode = false,
+            memoryEnabled = false,
+            captureFrame = { null },
+            snapshotElements = { emptyList() },
+            awaitConfirmation = { _, _ -> true },
+            onLog = { },
+            onSpeak = { },
+            recentHistory = emptyList(),
+        )
+
+        assertTrue(outcome.ok)
+        assertEquals(2, provider.calls)
+        assertEquals(listOf("tap:500,500"), backend.actions)
+    }
+
+    @Test
+    fun plannerProseCannotBeTreatedAsSuccessfulCompletion() = runTest {
+        val backend = FakeAutomationBackend()
+        val loop = BrainLoop(
+            safetyGate = SafetyGate(),
+            executor = CommandExecutor(dummyContext, backend),
+            routinesStore = RoutinesStore(InMemoryRoutineRepository()),
+            notesAndMemory = AppNotesAndMemory(InMemoryNotesMemoryRepository()),
+        )
+        val provider = MultiTurnPlannerProvider(listOf(listOf("I will handle that now.")))
+
+        val outcome = loop.runTask(
+            userPrompt = "do something useful",
+            mode = FreefallMode.DRIVE,
+            provider = provider,
+            activePackage = "com.example.app",
+            activeAppName = "Example",
+            privateMode = false,
+            memoryEnabled = false,
+            captureFrame = { null },
+            snapshotElements = { emptyList() },
+            awaitConfirmation = { _, _ -> true },
+            onLog = { },
+            onSpeak = { },
+            recentHistory = emptyList(),
+        )
+
+        assertFalse(outcome.ok)
+        assertTrue(outcome.summary.contains("not a supported command"))
+        assertTrue(backend.actions.isEmpty())
+    }
+
+    @Test
+    fun unterminatedFinalCommandIsExecutedAndItsFailureIsPropagated() = runTest {
+        val backend = FakeAutomationBackend(ready = false)
+        val loop = BrainLoop(
+            safetyGate = SafetyGate(confirmBeforeCommit = false),
+            executor = CommandExecutor(dummyContext, backend),
+            routinesStore = RoutinesStore(InMemoryRoutineRepository()),
+            notesAndMemory = AppNotesAndMemory(InMemoryNotesMemoryRepository()),
+        )
+        val provider = object : PlannerProvider {
+            override val id: String = "fake:unterminated"
+            override val supportsVision: Boolean = false
+            override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+                emit(PlanChunk.TextDelta("press #1"))
+                emit(PlanChunk.Completed)
+            }
+        }
+
+        val outcome = loop.runTask(
+            userPrompt = "press the button",
+            mode = FreefallMode.DRIVE,
+            provider = provider,
+            activePackage = "com.example.app",
+            activeAppName = "Example",
+            privateMode = false,
+            memoryEnabled = false,
+            captureFrame = { null },
+            snapshotElements = { emptyList() },
+            awaitConfirmation = { _, _ -> true },
+            onLog = { },
+            onSpeak = { },
+            recentHistory = emptyList(),
+        )
+
+        assertFalse(outcome.ok)
+        assertTrue(outcome.summary.contains("Action failed"))
+    }
+
+    @Test
+    fun deniedGuideCommandStopsTheRestOfItsPlannedBatch() = runTest {
+        val backend = FakeAutomationBackend()
+        val spoken = mutableListOf<String>()
+        val loop = BrainLoop(
+            safetyGate = SafetyGate(),
+            executor = CommandExecutor(dummyContext, backend),
+            routinesStore = RoutinesStore(InMemoryRoutineRepository()),
+            notesAndMemory = AppNotesAndMemory(InMemoryNotesMemoryRepository()),
+        )
+        val provider = MultiTurnPlannerProvider(
+            listOf(listOf("press #1", "say \"This must not run.\"", "done"))
+        )
+
+        val outcome = loop.runTask(
+            userPrompt = "show me how to use this screen",
+            mode = FreefallMode.GUIDE,
+            provider = provider,
+            activePackage = "com.example.app",
+            activeAppName = "Example",
+            privateMode = false,
+            memoryEnabled = false,
+            captureFrame = { null },
+            snapshotElements = { emptyList() },
+            awaitConfirmation = { _, _ -> true },
+            onLog = { },
+            onSpeak = { spoken.add(it) },
+            recentHistory = emptyList(),
+        )
+
+        assertFalse(outcome.ok)
+        assertTrue(spoken.isEmpty())
+        assertTrue(backend.actions.isEmpty())
+    }
+
+private class MultiTurnPlannerProvider(
+    private val responses: List<List<String>>,
+) : PlannerProvider {
+    override val id: String = "fake:multi_turn"
+    override val supportsVision: Boolean = true
+    var calls: Int = 0
+        private set
+
+    override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+        val response = responses.getOrNull(calls) ?: listOf("say \"No further plan available.\"")
+        calls++
+        response.forEach { line -> emit(PlanChunk.TextDelta(line + "\n")) }
+        emit(PlanChunk.Completed)
+    }
+}
+
+}
+
+private class MultiTurnPlannerProvider(
+    private val responses: List<List<String>>,
+) : PlannerProvider {
+    override val id: String = "fake:multi_turn"
+    override val supportsVision: Boolean = true
+    var calls: Int = 0
+        private set
+
+    override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+        val response = responses.getOrNull(calls) ?: listOf("say \"No further plan available.\"")
+        calls++
+        response.forEach { line -> emit(PlanChunk.TextDelta(line + "\n")) }
+        emit(PlanChunk.Completed)
+    }
+}
+
 }
