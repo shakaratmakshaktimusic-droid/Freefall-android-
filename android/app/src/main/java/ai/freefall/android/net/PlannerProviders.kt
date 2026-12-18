@@ -458,7 +458,7 @@ class OfflineRulePlannerProvider : PlannerProvider {
                 ).trim()
                 appendLine("focus #" + match.id)
                 if (payload.isNotEmpty()) {
-                    appendLine("type #" + match.id + " \"" + payload.replace("\"", "\\\\\"") + "\"")
+                    appendLine("type #" + match.id + " " + JSONObject.quote(payload))
                 }
                 appendLine("say \"Updated " + match.label.take(32) + ".\"")
                 appendLine("done")
