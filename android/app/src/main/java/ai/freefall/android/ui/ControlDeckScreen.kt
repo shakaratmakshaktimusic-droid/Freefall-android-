@@ -118,6 +118,8 @@ fun ControlDeckScreen(
                         vm = vm,
                         connectionLabel = statusLabel,
                         connectionColor = statusColor,
+                        accessibilityGranted = accessibilityGranted,
+                        captureActive = captureActive,
                         overlayGranted = overlayGranted,
                         overlayActive = overlayActive,
                         onToggleOverlay = onStartOverlayService,
