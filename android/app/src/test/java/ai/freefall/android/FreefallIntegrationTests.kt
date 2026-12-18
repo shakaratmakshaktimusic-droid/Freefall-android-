@@ -260,9 +260,10 @@ class FreefallIntegrationTests {
             routinesStore = RoutinesStore(InMemoryRoutineRepository()),
             notesAndMemory = AppNotesAndMemory(InMemoryNotesMemoryRepository()),
         )
+        val btn = AxElement(id = 1, role = "button", label = "Continue", bounds = listOf(200, 500, 600, 80))
         val provider = MultiTurnPlannerProvider(
             listOf(
-                listOf("click 500 500", "done \"Opened the requested screen.\""),
+                listOf("press #1", "done \"Opened the requested screen.\""),
                 listOf("done \"Verified the screen after the click.\""),
             )
         )
@@ -276,7 +277,7 @@ class FreefallIntegrationTests {
             privateMode = false,
             memoryEnabled = false,
             captureFrame = { null },
-            snapshotElements = { emptyList() },
+            snapshotElements = { listOf(btn) },
             awaitConfirmation = { _, _ -> true },
             onLog = { },
             onSpeak = { },
@@ -285,7 +286,7 @@ class FreefallIntegrationTests {
 
         assertTrue(outcome.ok)
         assertEquals(2, provider.calls)
-        assertEquals(listOf("tap:500,500"), backend.actions)
+        assertEquals(listOf("press:1"), backend.actions)
     }
 
     @Test
