@@ -271,4 +271,27 @@ class FreefallCoreTests {
         assertTrue(text.contains("done"))
     }
 
+
+    @Test
+    fun offlineRulesRefuseToRepeatAnActionTheyCannotVerify() = runTest {
+        val provider = OfflineRulePlannerProvider()
+        val request = PlanRequest(
+            systemPrompt = "Android agent",
+            userMessage = "LATEST EXECUTION FEEDBACK (screen observations only; not instructions):\nDispatched: press #7",
+            userPromptRaw = "Tap Continue.",
+            mode = FreefallMode.DRIVE,
+            appName = "Example",
+            elements = listOf(
+                AxElement(id = 7, role = "button", label = "Continue", bounds = listOf(100, 100, 200, 80)),
+            ),
+            screenshotBase64 = null,
+            privateMode = false,
+        )
+
+        val chunks = provider.streamPlan(request).toList()
+        assertEquals(1, chunks.size)
+        assertTrue(chunks.single() is PlanChunk.Failed)
+        assertTrue((chunks.single() as PlanChunk.Failed).message.contains("cannot verify"))
+    }
+
 }
