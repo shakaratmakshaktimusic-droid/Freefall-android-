@@ -86,6 +86,7 @@ fun ControlDeckScreen(
     val notesBuckets by vm.notesBuckets.collectAsState()
     val memoryFacts by vm.memoryFacts.collectAsState()
     val buddyState by FloatingCompanionService.buddyState.collectAsState()
+    val overlayActive by FloatingCompanionService.overlayActive.collectAsState()
 
     val statusLabel = when (providerType) {
         ProviderType.GEMINI -> if (vm.hasGeminiKey()) "Ready · Gemini" else "Set up Gemini"
