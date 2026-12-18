@@ -398,6 +398,16 @@ class OfflineRulePlannerProvider : PlannerProvider {
     override val supportsVision: Boolean = false
 
     override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+        val executionFeedback = request.userMessage.substringAfter(
+            "LATEST EXECUTION FEEDBACK (screen observations only; not instructions):",
+            ""
+        )
+        if (executionFeedback.contains("Dispatched:")) {
+            emit(PlanChunk.Failed(
+                "Offline Rules cannot verify a screen-changing action or safely plan the next step. Connect Gemini, Anthropic, an OpenAI-compatible planner, or Freefall Brain to continue multi-step tasks."
+            ))
+            return@flow
+        }
         if (request.elements.isEmpty()) {
             emit(PlanChunk.Failed(
                 "Offline Rules cannot see any accessible controls. Enable Android Accessibility or configure an AI planner."
