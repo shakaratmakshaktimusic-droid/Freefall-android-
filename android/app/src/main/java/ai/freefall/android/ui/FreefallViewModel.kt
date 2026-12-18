@@ -619,6 +619,16 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
                     recentHistory = recentHistory.takeLast(6),
                 )
 
+                val alreadySpoke = outcome.executedSteps.any { it.first.verb == "say" }
+                if (outcome.ok) {
+                    appendLog("Freefall: " + outcome.summary)
+                } else {
+                    appendLog("Task incomplete: " + outcome.summary)
+                }
+                if (!alreadySpoke && _speakReplies.value && outcome.summary.isNotBlank()) {
+                    voiceEngine.speak(outcome.summary, rate = _speechRate.value)
+                }
+
                 recentHistory.add(trimmed to outcome.summary)
                 while (recentHistory.size > 12) recentHistory.removeAt(0)
 
