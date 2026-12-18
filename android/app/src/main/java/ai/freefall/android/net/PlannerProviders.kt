@@ -445,26 +445,26 @@ class OfflineRulePlannerProvider : PlannerProvider {
         val lines = buildString {
             if (request.mode == FreefallMode.GUIDE) {
                 appendLine("clear")
-                appendLine("circle #" + match.id + " color=orange keep")
-                appendLine("step 1 #" + match.id + " \"Tap " + match.label.take(32) + "\" color=orange keep")
-                appendLine("say \"Highlighted " + match.label.take(32) + " on screen.\"")
+                appendLine("circle #" + match.first.id + " color=orange keep")
+                appendLine("step 1 #" + match.first.id + " \"Tap " + match.first.label.take(32) + "\" color=orange keep")
+                appendLine("say \"Highlighted " + match.first.label.take(32) + " on screen.\"")
                 appendLine("done")
             } else if (
                 (query.startsWith("type ") || query.contains("enter ") || query.contains("search ")) &&
-                match.role == "input"
+                match.first.role == "input"
             ) {
                 val payload = request.userPromptRaw.replace(
                     Regex("^(?:type|enter|search(?:\\s+for)?)\\s+", RegexOption.IGNORE_CASE), ""
                 ).trim()
-                appendLine("focus #" + match.id)
+                appendLine("focus #" + match.first.id)
                 if (payload.isNotEmpty()) {
-                    appendLine("type #" + match.id + " " + JSONObject.quote(payload))
+                    appendLine("type #" + match.first.id + " " + JSONObject.quote(payload))
                 }
-                appendLine("say \"Updated " + match.label.take(32) + ".\"")
+                appendLine("say \"Updated " + match.first.label.take(32) + ".\"")
                 appendLine("done")
             } else {
-                appendLine("press #" + match.id)
-                appendLine("say \"Selected " + match.label.take(32) + " offline.\"")
+                appendLine("press #" + match.first.id)
+                appendLine("say \"Selected " + match.first.label.take(32) + " offline.\"")
                 appendLine("done")
             }
         }
