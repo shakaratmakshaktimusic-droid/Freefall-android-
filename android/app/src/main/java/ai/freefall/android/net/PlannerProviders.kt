@@ -394,46 +394,77 @@ class OpenAICompatiblePlannerProvider(
  * Resolves visible #N buttons/inputs in Accessibility tree or emits Guide circles cleanly.
  */
 class OfflineRulePlannerProvider : PlannerProvider {
-    override val id: String = "offline:local"
+    override val id: String = "offline:rules"
     override val supportsVision: Boolean = false
 
     override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
-        val q = request.userPromptRaw.lowercase()
-        val words = q.split(Regex("\\s+")).filter { it.length >= 3 }
-        val match = request.elements.firstOrNull { el ->
-            val lbl = el.label.lowercase()
-            words.any { w -> lbl.contains(w) }
+        if (request.elements.isEmpty()) {
+            emit(PlanChunk.Failed(
+                "Offline Rules cannot see any accessible controls. Enable Android Accessibility or configure an AI planner."
+            ))
+            return@flow
+        }
+
+        val query = request.userPromptRaw.lowercase()
+        val ignored = setOf(
+            "the", "and", "for", "with", "from", "into", "then", "this", "that",
+            "please", "want", "need", "open", "launch", "click", "tap", "press",
+            "select", "choose", "type", "enter", "search", "find", "show", "make",
+            "can", "you", "now", "app", "page", "screen", "button", "field"
+        )
+        val intentWords = Regex("[a-z0-9]{3,}")
+            .findAll(query)
+            .map { it.value }
+            .filterNot { it in ignored }
+            .toSet()
+
+        val ranked = request.elements
+            .filter { it.enabled && it.role in setOf("button", "input", "toggle") }
+            .map { element ->
+                val searchable = element.allReadableNames().joinToString(" ").lowercase()
+                val score = intentWords.count { word -> searchable.contains(word) }
+                element to score
+            }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+
+        val bestScore = ranked.firstOrNull()?.second ?: 0
+        val best = ranked.filter { it.second == bestScore }
+        val match = best.singleOrNull()
+
+        if (match == null) {
+            val reason = if (ranked.isEmpty()) {
+                "Offline Rules could not match the request to a visible control. It is not a general-purpose AI agent; configure a planner to understand natural-language tasks."
+            } else {
+                "Offline Rules found multiple possible controls and refused to guess. Configure an AI planner for context-aware selection."
+            }
+            emit(PlanChunk.Failed(reason))
+            return@flow
         }
 
         val lines = buildString {
             if (request.mode == FreefallMode.GUIDE) {
-                val target = match ?: request.elements.firstOrNull()
-                if (target != null) {
-                    appendLine("clear")
-                    appendLine("circle #${target.id} color=orange keep")
-                    appendLine("step 1 #${target.id} \"Tap ${target.label.take(32)}\" color=orange keep")
-                    appendLine("say \"Highlighted ${target.label} on screen.\"")
-                } else {
-                    appendLine("card 500 500 \"No accessible controls visible right now.\" color=blue keep")
-                    appendLine("say \"No accessible elements found.\"")
-                }
+                appendLine("clear")
+                appendLine("circle #" + match.id + " color=orange keep")
+                appendLine("step 1 #" + match.id + " \"Tap " + match.label.take(32) + "\" color=orange keep")
+                appendLine("say \"Highlighted " + match.label.take(32) + " on screen.\"")
                 appendLine("done")
-            } else if (match != null) {
-                when {
-                    (q.startsWith("type ") || q.contains("enter ") || q.contains("search ")) && match.role == "input" -> {
-                        val payload = request.userPromptRaw.replace(Regex("^(?:type|enter|search(?:\\s+for)?)\\s+", RegexOption.IGNORE_CASE), "").trim()
-                        appendLine("focus #${match.id}")
-                        if (payload.isNotEmpty()) appendLine("type #${match.id} \"${payload.replace("\"", "\\\"")}\"")
-                        appendLine("say \"Updated ${match.label}.\"")
-                    }
-                    else -> {
-                        appendLine("press #${match.id}")
-                        appendLine("say \"Selected ${match.label} offline.\"")
-                    }
+            } else if (
+                (query.startsWith("type ") || query.contains("enter ") || query.contains("search ")) &&
+                match.role == "input"
+            ) {
+                val payload = request.userPromptRaw.replace(
+                    Regex("^(?:type|enter|search(?:\\s+for)?)\\s+", RegexOption.IGNORE_CASE), ""
+                ).trim()
+                appendLine("focus #" + match.id)
+                if (payload.isNotEmpty()) {
+                    appendLine("type #" + match.id + " \"" + payload.replace("\"", "\\\\\"") + "\"")
                 }
+                appendLine("say \"Updated " + match.label.take(32) + ".\"")
                 appendLine("done")
             } else {
-                appendLine("say \"Offline mode: no matching control in ${request.appName}. Use instant commands or connect a planner.\"")
+                appendLine("press #" + match.id)
+                appendLine("say \"Selected " + match.label.take(32) + " offline.\"")
                 appendLine("done")
             }
         }
@@ -441,7 +472,6 @@ class OfflineRulePlannerProvider : PlannerProvider {
         emit(PlanChunk.Completed)
     }
 }
-
 internal fun isLocalLoopbackEndpoint(endpoint: String): Boolean {
     val uri = runCatching { java.net.URI(endpoint) }.getOrNull() ?: return false
     if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
