@@ -88,7 +88,9 @@ fun FreefallHomeScreen(
     val candidate by vm.candidateRoutine.collectAsState()
     val buddyState by FloatingCompanionService.buddyState.collectAsState()
     val latestAnswer = logs.firstOrNull {
-        it.startsWith("Freefall:") || it.startsWith("Planner error:") || it.startsWith("Planner failed:")
+        it.startsWith("Freefall:") || it.startsWith("Task incomplete:") ||
+            it.startsWith("Planner error:") || it.startsWith("Planner failed:") ||
+            it.startsWith("Cannot start this task:")
     }
     val isWorking = buddyState != BuddyState.IDLE &&
         buddyState != BuddyState.DONE && buddyState != BuddyState.OFFLINE
