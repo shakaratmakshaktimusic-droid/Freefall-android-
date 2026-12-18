@@ -2,6 +2,7 @@ package ai.freefall.android
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,7 +30,7 @@ class FreefallUiSmokeTest {
 
         composeRule.onNodeWithText("History").performClick()
         composeRule.onNodeWithText("No tasks yet").assertIsDisplayed()
-        composeRule.onNodeWithText("Back").performClick()
+        composeRule.onNodeWithContentDescription("Back").performClick()
 
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("General").assertIsDisplayed()
