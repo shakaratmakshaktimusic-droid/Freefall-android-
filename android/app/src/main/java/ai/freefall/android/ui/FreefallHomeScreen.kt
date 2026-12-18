@@ -19,7 +19,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -41,6 +40,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -471,8 +471,9 @@ private fun AnimatedDrop(state: BuddyState, modifier: Modifier = Modifier) {
             drawCircle(FreefallColors.Canopy.copy(alpha = 0.12f), 13f * k, center)
             drawPath(dropPath, Brush.linearGradient(gradient, Offset(left, top), Offset(left + side, top + side)))
             drawOval(
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.05f))),
-                Rect(left + 8f * k, top + 9.5f * k, left + 17f * k, top + 15.5f * k)
+                brush = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.05f))),
+                topLeft = Offset(left + 8f * k, top + 9.5f * k),
+                size = Size(9f * k, 6f * k)
             )
             if (state == BuddyState.THINKING) {
                 clipPath(dropPath) {
@@ -486,8 +487,8 @@ private fun AnimatedDrop(state: BuddyState, modifier: Modifier = Modifier) {
             drawPath(dropPath, Color.White.copy(alpha = 0.95f), style = Stroke(1.6f * k))
             when (state) {
                 BuddyState.WAITING, BuddyState.CONFIRMING -> {
-                    drawRoundRect(Color.White, Rect(center.x - 3.7f * k, center.y - 3.4f * k, center.x - 1.4f * k, center.y + 3.4f * k), CornerRadius(0.8f * k))
-                    drawRoundRect(Color.White, Rect(center.x + 1.4f * k, center.y - 3.4f * k, center.x + 3.7f * k, center.y + 3.4f * k), CornerRadius(0.8f * k))
+                    drawRoundRect(Color.White, Offset(center.x - 3.7f * k, center.y - 3.4f * k), Size(2.3f * k, 6.8f * k), CornerRadius(0.8f * k))
+                    drawRoundRect(Color.White, Offset(center.x + 1.4f * k, center.y - 3.4f * k), Size(2.3f * k, 6.8f * k), CornerRadius(0.8f * k))
                 }
                 BuddyState.ERROR -> {
                     drawLine(Color.White, Offset(center.x, center.y - 4f * k), Offset(center.x, center.y + 1.8f * k), strokeWidth = 2f * k)
