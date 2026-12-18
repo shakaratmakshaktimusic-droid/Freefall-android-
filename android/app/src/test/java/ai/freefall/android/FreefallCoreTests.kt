@@ -30,8 +30,8 @@ class FreefallCoreTests {
         assertEquals("orange", drawCard?.options?.get("color"))
         assertEquals("true", drawCard?.options?.get("keep"))
 
-        val clean = CommandParser.sanitizeOverlayText("Please enter your password to proceed")
-        assertTrue(clean.contains("will not ask for passwords"))
+        // Secret-asking overlays are omitted completely by the current sanitizer.
+        assertNull(CommandParser.sanitizeOverlayText("Please enter your password to proceed", maxLen = 120))
     }
 
     @Test
