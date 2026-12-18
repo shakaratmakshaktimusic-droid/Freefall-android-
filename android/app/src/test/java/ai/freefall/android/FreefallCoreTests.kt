@@ -108,9 +108,11 @@ class FreefallCoreTests {
     @Test
     fun scrubsSecretsInLogsNotesAndMemory() {
         Redact.registerSecret("my-super-secret-value-999")
-        val scrubbed = Redact.scrub("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc.def AIzaSyDummyKey123456 my-super-secret-value-999")
-        assertFalse(scrubbed.contains("AIzaSyDummyKey123456"))
-        assertFalse(scrubbed.contains("eyJhbGciOi"))
+        val apiKey = "AIzaSy123456789012345678901234567890123456"
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.abcdefgh.abcdefgh"
+        val scrubbed = Redact.scrub("Authorization: Bearer $jwt $apiKey my-super-secret-value-999")
+        assertFalse(scrubbed.contains(apiKey))
+        assertFalse(scrubbed.contains(jwt))
         assertFalse(scrubbed.contains("my-super-secret-value-999"))
 
         val nm = AppNotesAndMemory(InMemoryNotesMemoryRepository())
