@@ -268,6 +268,7 @@ class FreefallIntegrationTests {
             )
         )
 
+        val taskLogs = mutableListOf<String>()
         val outcome = loop.runTask(
             userPrompt = "open the requested screen",
             mode = FreefallMode.DRIVE,
@@ -279,12 +280,12 @@ class FreefallIntegrationTests {
             captureFrame = { null },
             snapshotElements = { listOf(btn) },
             awaitConfirmation = { _, _ -> true },
-            onLog = { },
+            onLog = { taskLogs.add(it) },
             onSpeak = { },
             recentHistory = emptyList(),
         )
 
-        assertTrue(outcome.ok)
+        assertTrue("summary=" + outcome.summary + "; logs=" + taskLogs.joinToString(" | "), outcome.ok)
         assertEquals(2, provider.calls)
         assertEquals(listOf("press:1"), backend.actions)
     }
