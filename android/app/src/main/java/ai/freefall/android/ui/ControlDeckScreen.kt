@@ -711,7 +711,7 @@ private fun ProvidersPanel(
         OutlinedTextField(
             value = anthropicModel,
             onValueChange = { anthropicModel = it },
-            label = { Text("Anthropic Model ID (e.g. claude-sonnet-5)") },
+            label = { Text("Anthropic Model ID (e.g. claude-sonnet-5-5)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

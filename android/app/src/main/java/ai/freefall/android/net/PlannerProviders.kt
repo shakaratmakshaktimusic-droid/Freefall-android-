@@ -79,20 +79,20 @@ class CredentialVault(context: Context) {
     fun getGeminiKey(): String = prefs.getString("gemini_api_key", "").orEmpty()
 
     fun saveGeminiModel(model: String) {
-        prefs.edit().putString("gemini_model", model.trim().ifEmpty { "gemini-2.5-flash" }).apply()
+        prefs.edit().putString("gemini_model", model.trim().ifEmpty { "gemini-4-hydrogen" }).apply()
     }
 
-    fun getGeminiModel(): String = prefs.getString("gemini_model", "gemini-2.5-flash").orEmpty()
+    fun getGeminiModel(): String = prefs.getString("gemini_model", "gemini-4-hydrogen").orEmpty()
 
     fun saveAnthropicConfig(model: String, apiKey: String) {
         val cleanKey = apiKey.trim()
-        val edit = prefs.edit().putString("anthropic_model", model.trim().ifEmpty { "claude-sonnet-5" })
+        val edit = prefs.edit().putString("anthropic_model", model.trim().ifEmpty { "claude-sonnet-5-5" })
         if (cleanKey.isNotBlank()) edit.putString("anthropic_api_key", cleanKey)
         edit.apply()
         Redact.registerSecret(cleanKey)
     }
 
-    fun getAnthropicModel(): String = prefs.getString("anthropic_model", "claude-sonnet-5").orEmpty()
+    fun getAnthropicModel(): String = prefs.getString("anthropic_model", "claude-sonnet-5-5").orEmpty()
 
     fun getAnthropicKey(): String = prefs.getString("anthropic_api_key", "").orEmpty()
 
