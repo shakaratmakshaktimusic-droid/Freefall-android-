@@ -13,6 +13,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -151,7 +153,29 @@ class ScreenCaptureService : Service() {
                 }
                 if (winRects.isEmpty()) return null
                 frameGuard.learn(cropped.width, cropped.height, winRects)
+                // Reject suspicious frames first, then black out every pixel outside the
+                // selected app windows. The guard's small tolerance is never allowed to
+                // become a data leak.
                 if (!frameGuard.checkBitmap(cropped)) return null
+
+                val allowedPath = Path().apply {
+                    winRects.forEach { rect ->
+                        addRect(
+                            RectF(
+                                rect.x.toFloat(),
+                                rect.y.toFloat(),
+                                (rect.x + rect.w).toFloat(),
+                                (rect.y + rect.h).toFloat(),
+                            ),
+                            Path.Direction.CW,
+                        )
+                    }
+                }
+                val maskCanvas = Canvas(cropped)
+                maskCanvas.save()
+                maskCanvas.clipOutPath(allowedPath)
+                maskCanvas.drawColor(Color.BLACK)
+                maskCanvas.restore()
             }
 
             // Always mask detected password / PIN rectangles with solid black
