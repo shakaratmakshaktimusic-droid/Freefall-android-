@@ -393,22 +393,6 @@ class FreefallIntegrationTests {
         assertTrue(backend.actions.isEmpty())
     }
 
-private class MultiTurnPlannerProvider(
-    private val responses: List<List<String>>,
-) : PlannerProvider {
-    override val id: String = "fake:multi_turn"
-    override val supportsVision: Boolean = true
-    var calls: Int = 0
-        private set
-
-    override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
-        val response = responses.getOrNull(calls) ?: listOf("say \"No further plan available.\"")
-        calls++
-        response.forEach { line -> emit(PlanChunk.TextDelta(line + "\n")) }
-        emit(PlanChunk.Completed)
-    }
-}
-
 }
 
 private class MultiTurnPlannerProvider(
@@ -425,6 +409,4 @@ private class MultiTurnPlannerProvider(
         response.forEach { line -> emit(PlanChunk.TextDelta(line + "\n")) }
         emit(PlanChunk.Completed)
     }
-}
-
 }
