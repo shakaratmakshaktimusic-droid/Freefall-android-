@@ -322,7 +322,7 @@ class OpenAICompatiblePlannerProvider(
         val endpoint = vault.getOpenAiEndpoint()
         val model = vault.getOpenAiModel()
         val key = vault.getOpenAiKey()
-        val isLocalHost = endpoint.contains("127.0.0.1") || endpoint.contains("localhost") || endpoint.contains("10.0.2.2")
+        val isLocalHost = isLocalLoopbackEndpoint(endpoint)
         if (key.isBlank() && !isLocalHost) {
             emit(PlanChunk.Failed("Provider API key missing for $endpoint."))
             return@flow
@@ -440,6 +440,13 @@ class OfflineRulePlannerProvider : PlannerProvider {
         emit(PlanChunk.TextDelta(lines))
         emit(PlanChunk.Completed)
     }
+}
+
+internal fun isLocalLoopbackEndpoint(endpoint: String): Boolean {
+    val uri = runCatching { java.net.URI(endpoint) }.getOrNull() ?: return false
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+    val host = uri.host?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: return false
+    return host in setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
 }
 
 private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()

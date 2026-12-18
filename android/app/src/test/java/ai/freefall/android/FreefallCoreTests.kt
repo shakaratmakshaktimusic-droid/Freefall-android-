@@ -8,6 +8,16 @@ import org.junit.Test
 
 class FreefallCoreTests {
     @Test
+    fun onlyExactLoopbackHostsAreTreatedAsLocalProviderEndpoints() {
+        assertTrue(isLocalLoopbackEndpoint("http://localhost:11434/v1/chat/completions"))
+        assertTrue(isLocalLoopbackEndpoint("http://127.0.0.1:1234/v1/chat/completions"))
+        assertTrue(isLocalLoopbackEndpoint("http://10.0.2.2:11434/v1/chat/completions"))
+        assertFalse(isLocalLoopbackEndpoint("https://localhost.attacker.example/v1"))
+        assertFalse(isLocalLoopbackEndpoint("https://attacker.example/path/localhost"))
+        assertFalse(isLocalLoopbackEndpoint("ftp://localhost/file"))
+    }
+
+    @Test
     fun privateModeBlocksAllRemoteProvidersAndFailsClosedWithoutTarget() {
         assertFalse(PrivacyPolicy.canUseRemoteProvider(privateMode = true))
         assertTrue(PrivacyPolicy.canUseRemoteProvider(privateMode = false))

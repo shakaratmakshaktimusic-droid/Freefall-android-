@@ -612,7 +612,7 @@ private fun modeLabel(mode: FreefallMode): String = when (mode) {
 @Composable
 private fun modeDescription(mode: FreefallMode): String = when (mode) {
     FreefallMode.DRY_RUN -> "Preview every planned action before it touches an app."
-    FreefallMode.BACKGROUND -> "Work in the background where Android permits it."
+    FreefallMode.BACKGROUND -> "Keep Drop quiet while acting on accessible app content; Android may require the app to remain visible."
     FreefallMode.DRIVE -> "Carry out actions in the foreground after safety checks."
     FreefallMode.GUIDE -> "Show guidance and drawings without taking control."
 }
