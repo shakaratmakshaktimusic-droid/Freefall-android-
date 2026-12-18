@@ -258,10 +258,12 @@ fun FreefallHomeScreen(
             }
 
             pending?.let { confirm ->
-                ElevatedCard(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, FreefallColors.Hold.copy(alpha = 0.6f))
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, FreefallColors.Hold.copy(alpha = 0.6f)),
+                    shadowElevation = 1.dp
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
