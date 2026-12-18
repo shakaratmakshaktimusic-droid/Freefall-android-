@@ -54,6 +54,27 @@ jobs:
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest assembleDebug
 
+      - name: Run Android emulator UI smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: gradle --no-daemon connectedDebugAndroidTest
+
+      - name: Upload Android instrumentation test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freefall-android-instrumentation-results
+          path: |
+            android/app/build/outputs/androidTest-results/connected/*.xml
+            android/app/build/reports/androidTests/connected/**
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
