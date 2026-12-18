@@ -9,6 +9,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -81,15 +82,24 @@ class VoiceEngine(private val context: Context) {
     fun isSpeechRecognitionSupported(): Boolean =
         SpeechRecognizer.isRecognitionAvailable(appContext)
 
-    fun startListening() {
+    fun isOnDeviceSpeechRecognitionAvailable(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+
+    fun startListening(requireOnDevice: Boolean = false) {
         if (!hasRecordPermission()) {
             _status.value = VoiceStatus.PERMISSION_MISSING
             _voiceError.value = "Microphone permission is required for voice commands."
             return
         }
+        if (requireOnDevice && !isOnDeviceSpeechRecognitionAvailable()) {
+            _status.value = VoiceStatus.UNAVAILABLE
+            _voiceError.value = "Private Mode requires Android on-device speech recognition on this device. Type the request instead."
+            return
+        }
         if (!isSpeechRecognitionSupported()) {
             _status.value = VoiceStatus.UNAVAILABLE
-            _voiceError.value = "On-device or system SpeechRecognizer is not available on this device."
+            _voiceError.value = "System SpeechRecognizer is not available on this device."
             return
         }
 
@@ -100,7 +110,11 @@ class VoiceEngine(private val context: Context) {
         mainHandler.post {
             runCatching {
                 speechRecognizer?.destroy()
-                val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
+                val sr = if (isOnDeviceSpeechRecognitionAvailable()) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(appContext)
+                }
                 speechRecognizer = sr
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
@@ -161,6 +175,7 @@ class VoiceEngine(private val context: Context) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
                 sr.startListening(intent)
             }.onFailure { err ->

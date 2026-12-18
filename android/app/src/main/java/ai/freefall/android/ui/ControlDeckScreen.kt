@@ -615,6 +615,7 @@ private fun ProvidersPanel(
     brainState: BrainConnectionState,
     brainError: String?,
 ) {
+    val privateMode by vm.privateMode.collectAsState()
     val brainUrlState by vm.brainUrl.collectAsState()
     var geminiKey by remember { mutableStateOf("") }
     var openAiEndpoint by remember { mutableStateOf(vm.vault.getOpenAiEndpoint()) }
@@ -631,10 +632,25 @@ private fun ProvidersPanel(
     ) {
         Text("Planner Backend", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         ProviderType.entries.forEach { pt ->
+            val blockedByPrivateMode = privateMode && pt != ProviderType.OFFLINE
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = providerType == pt, onClick = { vm.setProviderType(pt) })
-                Text(pt.label, style = MaterialTheme.typography.bodyMedium)
+                RadioButton(
+                    selected = providerType == pt,
+                    enabled = !blockedByPrivateMode,
+                    onClick = { vm.setProviderType(pt) },
+                )
+                Text(
+                    pt.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (blockedByPrivateMode) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
             }
+        }
+        if (privateMode) {
+            FreefallNotice(
+                "Private Mode is local-only. Remote planners and Brain WebSocket are disabled; type requests if on-device speech recognition is unavailable.",
+                FreefallColors.Hold,
+            )
         }
 
         HorizontalDivider()
@@ -821,7 +837,7 @@ private fun PrivacyAndHealthPanel(
         Text("Privacy & Safety Controls", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = privateMode, onCheckedChange = vm::togglePrivateMode)
-            Text("Private Mode (No cloud screenshots, locked target app)")
+            Text("Private Mode (local-only, no cloud prompts or screen data)")
         }
         OutlinedTextField(
             value = privatePkg,

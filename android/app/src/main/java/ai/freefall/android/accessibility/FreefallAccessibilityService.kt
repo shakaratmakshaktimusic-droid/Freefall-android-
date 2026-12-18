@@ -84,7 +84,8 @@ class FreefallAccessibilityService : AccessibilityService() {
     fun snapshotHierarchy(privatePackage: String? = null): List<AxElement> {
         val root = rootInActiveWindow ?: return emptyList()
         val rootPkg = root.packageName?.toString().orEmpty()
-        if (!PrivacyPolicy.canCaptureApp(privatePackage != null, privatePackage, rootPkg) && rootPkg != packageName) {
+        if (!PrivacyPolicy.canCaptureApp(privatePackage != null, privatePackage, rootPkg)) {
+            cachedTargetPaths = emptyMap()
             _elements.value = emptyList()
             _passwordRects.value = emptyList()
             _windowRects.value = emptyList()
@@ -194,6 +195,13 @@ class FreefallAccessibilityService : AccessibilityService() {
         }
 
         val root = rootInActiveWindow ?: return Result.failure(IllegalStateException("no_active_window"))
+        val rootPkg = root.packageName?.toString().orEmpty()
+        if (rootPkg != fp.packageName) {
+            return Result.failure(IllegalStateException("stale_target:app_changed"))
+        }
+        if (privateBoundPackage != null && rootPkg != privateBoundPackage) {
+            return Result.failure(IllegalStateException("stale_target:private_scope_changed"))
+        }
         val dm = resources.displayMetrics
         val sw = dm.widthPixels.coerceAtLeast(1)
         val sh = dm.heightPixels.coerceAtLeast(1)

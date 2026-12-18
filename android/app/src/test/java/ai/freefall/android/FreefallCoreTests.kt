@@ -8,6 +8,17 @@ import org.junit.Test
 
 class FreefallCoreTests {
     @Test
+    fun privateModeBlocksAllRemoteProvidersAndFailsClosedWithoutTarget() {
+        assertFalse(PrivacyPolicy.canUseRemoteProvider(privateMode = true))
+        assertTrue(PrivacyPolicy.canUseRemoteProvider(privateMode = false))
+        assertFalse(PrivacyPolicy.canTransmitScreenshotToCloud(privateMode = true))
+        assertTrue(PrivacyPolicy.canTransmitScreenshotToCloud(privateMode = false))
+        assertFalse(PrivacyPolicy.canCaptureApp(privateMode = true, allowedPackage = null, activePackage = "com.example.app"))
+        assertFalse(PrivacyPolicy.canCaptureApp(privateMode = true, allowedPackage = "com.example.target", activePackage = "com.example.other"))
+        assertTrue(PrivacyPolicy.canCaptureApp(privateMode = true, allowedPackage = "com.example.target", activePackage = "com.example.target"))
+    }
+
+    @Test
     fun parsesStreamingChunksSmartQuotesAndNormCoords() {
         val parser = LineParser()
         assertEquals(0, parser.push("click 500 ").size)

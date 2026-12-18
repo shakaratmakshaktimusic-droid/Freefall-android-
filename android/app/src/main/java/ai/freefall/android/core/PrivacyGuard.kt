@@ -108,10 +108,10 @@ object PrivacyPolicy {
         return activePackage == allowedPackage
     }
 
-    fun canTransmitScreenshotToCloud(privateMode: Boolean): Boolean {
-        // Explicit user requirement: Do NOT transmit screenshots externally when Private Mode is enabled
-        return !privateMode
-    }
+    fun canUseRemoteProvider(privateMode: Boolean): Boolean = !privateMode
+
+    fun canTransmitScreenshotToCloud(privateMode: Boolean): Boolean =
+        canUseRemoteProvider(privateMode)
 
     fun canPersistInMemoryOrLogs(text: String): Boolean = !sensitiveDataRegex.containsMatchIn(text)
 

@@ -36,39 +36,49 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     private val brainLoop = BrainLoop(safetyGate, executor, routinesStore, notesMemory)
 
     val vault = CredentialVault(app)
+    private val settingsPrefs = app.getSharedPreferences("freefall_settings", android.content.Context.MODE_PRIVATE)
     val voiceEngine = VoiceEngine(app)
     val brainClient = BrainClient()
 
     val oemProfile: OemProfile = DeviceCompatibility.detectOem()
     val oemSteps: List<CompatibilityStep> = DeviceCompatibility.stepsFor(oemProfile)
 
-    private val _mode = MutableStateFlow(FreefallMode.DRY_RUN)
+    private val restoredPrivateMode = settingsPrefs.getBoolean("private_mode", false)
+    private fun restoredMode(): FreefallMode =
+        runCatching { FreefallMode.valueOf(settingsPrefs.getString("mode", "DRY_RUN") ?: "DRY_RUN") }
+            .getOrDefault(FreefallMode.DRY_RUN)
+    private fun restoredProvider(): ProviderType {
+        if (restoredPrivateMode) return ProviderType.OFFLINE
+        val fallback = if (vault.getGeminiKey().isNotBlank()) ProviderType.GEMINI else ProviderType.OFFLINE
+        return runCatching { ProviderType.valueOf(settingsPrefs.getString("provider_type", fallback.name) ?: fallback.name) }
+            .getOrDefault(fallback)
+    }
+
+    private val _mode = MutableStateFlow(restoredMode())
     val mode: StateFlow<FreefallMode> = _mode.asStateFlow()
 
-    private val _providerType = MutableStateFlow(
-        if (vault.getGeminiKey().isNotBlank()) ProviderType.GEMINI else ProviderType.OFFLINE
-    )
+    private val _providerType = MutableStateFlow(restoredProvider())
     val providerType: StateFlow<ProviderType> = _providerType.asStateFlow()
 
-    private val _privateMode = MutableStateFlow(false)
+    private val _privateMode = MutableStateFlow(restoredPrivateMode)
     val privateMode: StateFlow<Boolean> = _privateMode.asStateFlow()
 
-    private val _privateTargetPackage = MutableStateFlow("")
+    private val _privateTargetPackage = MutableStateFlow(settingsPrefs.getString("private_target_package", "").orEmpty())
     val privateTargetPackage: StateFlow<String> = _privateTargetPackage.asStateFlow()
 
-    private val _confirmBeforeCommit = MutableStateFlow(true)
+    private val _confirmBeforeCommit = MutableStateFlow(settingsPrefs.getBoolean("confirm_before_commit", true))
     val confirmBeforeCommit: StateFlow<Boolean> = _confirmBeforeCommit.asStateFlow()
 
-    private val _speakReplies = MutableStateFlow(true)
+    private val _speakReplies = MutableStateFlow(settingsPrefs.getBoolean("speak_replies", true))
     val speakReplies: StateFlow<Boolean> = _speakReplies.asStateFlow()
 
-    private val _memoryEnabled = MutableStateFlow(true)
+    private val _memoryEnabled = MutableStateFlow(settingsPrefs.getBoolean("memory_enabled", true))
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
 
-    private val _onboardingDone = MutableStateFlow(false)
+    private val _onboardingDone = MutableStateFlow(settingsPrefs.getBoolean("onboarding_done", false))
     val onboardingDone: StateFlow<Boolean> = _onboardingDone.asStateFlow()
 
-    private val _brainUrl = MutableStateFlow("ws://10.0.2.2:8765/v1/session")
+    private val _brainUrl = MutableStateFlow(settingsPrefs.getString("brain_url", "ws://10.0.2.2:8765/v1/session").orEmpty())
     val brainUrl: StateFlow<String> = _brainUrl.asStateFlow()
 
     private val _transcriptLog = MutableStateFlow<List<String>>(emptyList())
@@ -124,6 +134,12 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
         FloatingCompanionService.onMicTapListener = { toggleVoiceListening() }
         FloatingCompanionService.onConfirmReplyListener = { allow -> approveConfirmation(allow) }
 
+        safetyGate.confirmBeforeCommit = _confirmBeforeCommit.value
+        syncPrivateTargetToServices()
+        if (_privateMode.value) {
+            _providerType.value = ProviderType.OFFLINE
+            brainClient.disconnect()
+        }
         observeVoiceFlows()
         observeBrainEvents()
     }
@@ -144,6 +160,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     private fun observeBrainEvents() {
         viewModelScope.launch {
             brainClient.events.collect { ev ->
+                if (_privateMode.value && ev !is BrainServerEvent.SessionCreated) return@collect
                 when (ev) {
                     is BrainServerEvent.SessionCreated -> {
                         appendLog("Brain session ready (${ev.sessionId.take(8)}).")
@@ -202,6 +219,10 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun executeBrainServerLines(lines: List<String>) {
+        if (_privateMode.value) {
+            appendLog("Ignored remote Brain commands while Private Mode is active.")
+            return
+        }
         activeTaskJob?.cancel()
         activeTaskJob = viewModelScope.launch {
             val a11y = FreefallAccessibilityService.instance
@@ -252,6 +273,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setMode(newMode: FreefallMode) {
         _mode.value = newMode
+        settingsPrefs.edit().putString("mode", newMode.name).apply()
         if (newMode != FreefallMode.GUIDE) FloatingCompanionService.clearInk()
         if (brainClient.connected.value) {
             brainClient.sendClientState(newMode, activePrivateScope() ?: FreefallAccessibilityService.activePackage.value, _privateMode.value)
@@ -259,11 +281,31 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setProviderType(type: ProviderType) {
+        if (_privateMode.value && type != ProviderType.OFFLINE) {
+            appendLog("Remote providers are disabled while Private Mode is active.")
+            return
+        }
         _providerType.value = type
+        settingsPrefs.edit().putString("provider_type", type.name).apply()
     }
 
     fun togglePrivateMode(enabled: Boolean) {
+        if (enabled) {
+            activeTaskJob?.cancel()
+            activeTaskJob = null
+            confirmDeferred?.complete(false)
+            confirmDeferred = null
+            _pendingConfirm.value = null
+            FloatingCompanionService.setConfirmPrompt(null)
+            FloatingCompanionService.clearInk()
+            brainClient.disconnect()
+            if (_providerType.value != ProviderType.OFFLINE) {
+                _providerType.value = ProviderType.OFFLINE
+                settingsPrefs.edit().putString("provider_type", ProviderType.OFFLINE.name).apply()
+            }
+        }
         _privateMode.value = enabled
+        settingsPrefs.edit().putBoolean("private_mode", enabled).apply()
         if (enabled && _privateTargetPackage.value.isBlank()) {
             val activePkg = FreefallAccessibilityService.activePackage.value
             if (activePkg.isNotBlank() && activePkg != getApplication<Application>().packageName) {
@@ -278,6 +320,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPrivateTargetPackage(pkg: String) {
         _privateTargetPackage.value = pkg.trim()
+        settingsPrefs.edit().putString("private_target_package", pkg.trim()).apply()
         syncPrivateTargetToServices()
     }
 
@@ -293,20 +336,24 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleConfirmBeforeCommit(enabled: Boolean) {
         _confirmBeforeCommit.value = enabled
+        settingsPrefs.edit().putBoolean("confirm_before_commit", enabled).apply()
         safetyGate.confirmBeforeCommit = enabled
     }
 
     fun toggleSpeakReplies(enabled: Boolean) {
         _speakReplies.value = enabled
+        settingsPrefs.edit().putBoolean("speak_replies", enabled).apply()
         if (!enabled) voiceEngine.stopSpeaking()
     }
 
     fun toggleMemoryEnabled(enabled: Boolean) {
         _memoryEnabled.value = enabled
+        settingsPrefs.edit().putBoolean("memory_enabled", enabled).apply()
     }
 
     fun completeOnboarding() {
         _onboardingDone.value = true
+        settingsPrefs.edit().putBoolean("onboarding_done", true).apply()
     }
 
     fun saveGeminiKey(key: String) {
@@ -324,10 +371,15 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveBrainConfig(url: String, ownerToken: String) {
         _brainUrl.value = url.trim()
+        settingsPrefs.edit().putString("brain_url", url.trim()).apply()
         vault.saveBrainOwnerToken(ownerToken)
     }
 
     fun connectBrain() {
+        if (_privateMode.value) {
+            appendLog("Brain WebSocket is disabled while Private Mode is active.")
+            return
+        }
         brainClient.connect(_brainUrl.value, vault.getBrainOwnerToken(), _mode.value)
     }
 
@@ -341,7 +393,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
             FloatingCompanionService.updateState(BuddyState.IDLE)
         } else {
             FloatingCompanionService.updateState(BuddyState.LISTENING)
-            voiceEngine.startListening()
+            voiceEngine.startListening(requireOnDevice = _privateMode.value)
         }
     }
 
@@ -353,6 +405,14 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun submitPrompt(prompt: String) {
+        if (_privateMode.value) {
+            // Defense in depth: Private Mode never uses a network planner or a connected remote brain.
+            if (brainClient.connected.value) brainClient.disconnect()
+            if (_providerType.value != ProviderType.OFFLINE) {
+                _providerType.value = ProviderType.OFFLINE
+                settingsPrefs.edit().putString("provider_type", ProviderType.OFFLINE.name).apply()
+            }
+        }
         val trimmed = Redact.scrub(prompt.trim())
         if (trimmed.isEmpty()) return
         appendLog("You: $trimmed")

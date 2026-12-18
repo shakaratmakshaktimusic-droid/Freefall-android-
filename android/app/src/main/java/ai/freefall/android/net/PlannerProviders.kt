@@ -117,6 +117,10 @@ class GeminiPlannerProvider(
     override val supportsVision: Boolean = true
 
     override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+        if (request.privateMode) {
+            emit(PlanChunk.Failed("Private Mode blocks remote planners. Switch to Offline Rules or disable Private Mode."))
+            return@flow
+        }
         val key = vault.getGeminiKey()
         if (key.isBlank()) {
             emit(PlanChunk.Failed("Gemini API key is not configured in Settings."))
@@ -142,7 +146,8 @@ class GeminiPlannerProvider(
         }
 
         val httpReq = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$key")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse")
+            .addHeader("x-goog-api-key", key)
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
@@ -194,6 +199,10 @@ class OpenAICompatiblePlannerProvider(
     override val supportsVision: Boolean = true
 
     override fun streamPlan(request: PlanRequest): Flow<PlanChunk> = flow {
+        if (request.privateMode) {
+            emit(PlanChunk.Failed("Private Mode blocks remote planners. Switch to Offline Rules or disable Private Mode."))
+            return@flow
+        }
         val endpoint = vault.getOpenAiEndpoint()
         val model = vault.getOpenAiModel()
         val key = vault.getOpenAiKey()
