@@ -243,7 +243,12 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
             val results = mutableListOf<Pair<String, String>>()
             try {
                 for (raw in lines) {
-                    val parsed = CommandParser.parse(raw) ?: continue
+                    val parsed = CommandParser.parse(raw)
+                    if (parsed == null) {
+                        appendLog("Rejected unsupported Brain command.")
+                        results.add(raw to "rejected")
+                        break
+                    }
                     val els = a11y?.snapshotHierarchy(activePrivateScope()) ?: emptyList()
                     val focused = els.firstOrNull { it.role == "input" || it.secure }
                     val audit = safetyGate.inspectAsync(parsed.raw, _mode.value, els, focused)
@@ -252,7 +257,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
                         SafetyLevel.DENY -> {
                             appendLog("Blocked: ${audit.reason}")
                             results.add(parsed.raw to "denied")
-                            continue
+                            break
                         }
                         SafetyLevel.CONFIRM -> {
                             if (_mode.value == FreefallMode.DRY_RUN) {
@@ -277,6 +282,12 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     results.add(parsed.raw to res.status)
                     appendLog("[${res.status}] ${parsed.raw}")
+                    if (!res.ok) break
+                    if (res.verifiedUiChange) {
+                        appendLog("Screen changed. Returning to Brain for a fresh observation before the next action.")
+                        results.add("replan" to "ui_changed")
+                        break
+                    }
                 }
                 brainClient.sendCommandResults(results)
             } finally {
