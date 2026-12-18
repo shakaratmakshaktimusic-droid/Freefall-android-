@@ -5,6 +5,7 @@ import ai.freefall.android.R
 import ai.freefall.android.core.BuddyState
 import ai.freefall.android.core.KillSwitch
 import android.annotation.SuppressLint
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.Service
 import android.content.Intent
@@ -15,12 +16,17 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -106,8 +112,13 @@ class FloatingCompanionService : Service() {
         // 2. Interactive draggable Canopy Drop Pill + Stop button + Confirmation prompt
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 14, 20, 14)
-            setBackgroundColor(0xEB0E1222.toInt())
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            background = GradientDrawable().apply {
+                setColor(0xEB1D1F26.toInt())
+                cornerRadius = dp(30f).toFloat()
+                setStroke(dp(1f), 0x2DFFFFFF)
+            }
+            elevation = dp(10f).toFloat()
         }
 
         val topRow = LinearLayout(this).apply {
@@ -115,31 +126,20 @@ class FloatingCompanionService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val dropBadge = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(36, 36)
+        val dropBadge = CompanionDropView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
+            contentDescription = "Freefall Canopy Drop"
         }
         val label = TextView(this).apply {
             text = "Freefall · Idle"
             setTextColor(Color.WHITE)
             textSize = 12f
-            setPadding(12, 0, 14, 0)
+            setPadding(dp(8f), 0, dp(10f), 0)
         }
         stateTextView = label
 
-        val listenBtn = Button(this).apply {
-            text = "Mic"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xFFFF6233.toInt())
-            setOnClickListener { onMicTapListener?.invoke() }
-        }
-        val stopBtn = Button(this).apply {
-            text = "Stop"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xFFE3365A.toInt())
-            setOnClickListener { KillSwitch.triggerPanicStop() }
-        }
+        val listenBtn = pillAction("Talk", 0xFFFF6233.toInt()) { onMicTapListener?.invoke() }
+        val stopBtn = pillAction("Stop", 0xFFE3365A.toInt()) { KillSwitch.triggerPanicStop() }
 
         topRow.addView(dropBadge)
         topRow.addView(label)
@@ -198,8 +198,10 @@ class FloatingCompanionService : Service() {
         var initialY = 0
         var touchX = 0f
         var touchY = 0f
-        root.setOnTouchListener { _, ev ->
-            val p = companionParams ?: return@setOnTouchListener false
+        // Only the Drop and its label are drag handles. The old root-level
+        // listener consumed every touch-down and prevented Talk/Stop clicks.
+        val dragListener = View.OnTouchListener { _, ev ->
+            val p = companionParams ?: return@OnTouchListener false
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = p.x
@@ -214,9 +216,12 @@ class FloatingCompanionService : Service() {
                     runCatching { wm?.updateViewLayout(root, p) }
                     true
                 }
+                MotionEvent.ACTION_UP -> true
                 else -> false
             }
         }
+        dropBadge.setOnTouchListener(dragListener)
+        label.setOnTouchListener(dragListener)
 
         runCatching { wm?.addView(root, widgetParams) }
 
@@ -278,7 +283,156 @@ class FloatingCompanionService : Service() {
             .setOngoing(true)
             .build()
 
-    private class GuideInkCanvasView(service: FloatingCompanionService) : View(service) {
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun pillAction(label: String, color: Int, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
+            background = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = dp(24f).toFloat()
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32f)).apply {
+                marginStart = dp(5f)
+            }
+        }
+
+    private inner class CompanionDropView(context: android.content.Context) : View(context) {
+        private var phase = 0.0
+        private var animator: ValueAnimator? = null
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 3600L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    phase = (it.animatedValue as Float).toDouble()
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            animator?.cancel()
+            animator = null
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            drawFreefallDrop(
+                canvas,
+                width / 2f,
+                height / 2f,
+                minOf(width, height) * 0.78f,
+                _buddyState.value,
+                phase * 3.6,
+            )
+        }
+    }
+
+    /**
+     * Faithful Android rendering of Freefall's macOS DropShape/BuddyView:
+     * round canopy, small tangent tip, orange state gradient, highlight,
+     * thin white edge, and state-specific accent rings/glyphs.
+     */
+    private fun drawFreefallDrop(canvas: Canvas, cx: Float, cy: Float, size: Float, state: BuddyState, time: Double) {
+        val k = size / 28f
+        val left = cx - size / 2f
+        val top = cy - size / 2f
+        val path = Path().apply {
+            moveTo(left + 3f * k, top + 3f * k)
+            lineTo(left + 18.43f * k, top + 7.34f * k)
+            arcTo(
+                RectF(left + 7f * k, top + 7f * k, left + 25f * k, top + 25f * k),
+                -74.33f,
+                238.66f,
+                false,
+            )
+            close()
+        }
+
+        val canopy = when (state) {
+            BuddyState.WAITING, BuddyState.CONFIRMING -> intArrayOf(0xFFFFC247.toInt(), 0xFFF2A600.toInt(), 0xFFD48A00.toInt())
+            BuddyState.ERROR -> intArrayOf(0xFFFF7890.toInt(), 0xFFE3365A.toInt(), 0xFFB61F43.toInt())
+            else -> intArrayOf(0xFFFF8F61.toInt(), 0xFFFF6233.toInt(), 0xFFE34A1C.toInt())
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(left, top, left + size, top + size, canopy, null, Shader.TileMode.CLAMP)
+        }
+        canvas.drawPath(path, fill)
+
+        if (state == BuddyState.LISTENING) {
+            val pulse = (0.5 + 0.5 * sin(time * 2.0 * Math.PI / 1.2)).toFloat()
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.4f * k
+                color = 0xCCFF6233.toInt()
+                alpha = (95 + 100 * pulse).toInt()
+            }
+            canvas.drawCircle(cx, cy, 12f * k, ring)
+            canvas.drawCircle(cx, cy, (15f + 2f * pulse) * k, ring.apply { alpha = 75 })
+        }
+
+        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x59FFFFFF
+            style = Paint.Style.FILL
+        }
+        canvas.save()
+        canvas.rotate(-45f, left + 12.5f * k, top + 12.5f * k)
+        canvas.drawOval(RectF(left + 8f * k, top + 9.5f * k, left + 17f * k, top + 15.5f * k), highlightPaint)
+        canvas.restore()
+
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xF2FFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * k
+        }
+        canvas.drawPath(path, outline)
+
+        val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            strokeWidth = 2.3f * k
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            textSize = 10f * k
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            style = Paint.Style.STROKE
+        }
+        when (state) {
+            BuddyState.WAITING, BuddyState.CONFIRMING -> {
+                canvas.drawRoundRect(RectF(cx - 3.7f * k, cy - 3.4f * k, cx - 1.4f * k, cy + 3.4f * k), 0.8f * k, 0.8f * k, glyph)
+                canvas.drawRoundRect(RectF(cx + 1.4f * k, cy - 3.4f * k, cx + 3.7f * k, cy + 3.4f * k), 0.8f * k, 0.8f * k, glyph)
+            }
+            BuddyState.ERROR -> {
+                glyph.style = Paint.Style.FILL
+                canvas.drawText("!", cx - 1.8f * k, cy + 3.5f * k, glyph)
+            }
+            BuddyState.DONE -> {
+                val check = Path().apply {
+                    moveTo(cx - 3.5f * k, cy)
+                    lineTo(cx - 0.8f * k, cy + 2.7f * k)
+                    lineTo(cx + 4f * k, cy - 3f * k)
+                }
+                canvas.drawPath(check, glyph)
+            }
+            else -> Unit
+        }
+    }
+
+    private class GuideInkCanvasView(private val owner: FloatingCompanionService) : View(owner) {
         private val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -349,24 +503,10 @@ class FloatingCompanionService : Service() {
                 }
             }
 
-            // Render live Canopy Drop pointer
+            // The Freefall Drop is the same 28pt circle-and-tip mark used on macOS.
             val cx = _dropNormX.value * width
             val cy = _dropNormY.value * height
-            dropPaint.color = when (_buddyState.value) {
-                BuddyState.THINKING, BuddyState.WORKING -> 0xFF5E9BFF.toInt()
-                BuddyState.WAITING, BuddyState.CONFIRMING -> 0xFFF2A600.toInt()
-                BuddyState.ERROR -> 0xFFE3365A.toInt()
-                BuddyState.DONE -> 0xFF1FA971.toInt()
-                BuddyState.OFFLINE -> 0xFF64748B.toInt()
-                else -> 0xFFFF6233.toInt()
-            }
-            val path = Path().apply {
-                moveTo(cx, cy - 34f)
-                cubicTo(cx + 26f, cy - 4f, cx + 24f, cy + 26f, cx, cy + 30f)
-                cubicTo(cx - 24f, cy + 26f, cx - 26f, cy - 4f, cx, cy - 34f)
-                close()
-            }
-            canvas.drawPath(path, dropPaint)
+            owner.drawFreefallDrop(canvas, cx, cy, owner.dp(28f).toFloat(), _buddyState.value, System.currentTimeMillis() / 1000.0)
         }
     }
 

@@ -1,46 +1,56 @@
-# Freefall for Android (Kotlin + Jetpack Compose)
+# Freefall for Android
 
-Native Android implementation of **Freefall** (`walidboulanouar/freefall` v0.3.0) engineered for **Android 8.0–15 (API 26–35)** with device-specific compatibility profiles for **Vivo T4X (Funtouch OS 15 / Android 15)**, Samsung One UI, Xiaomi HyperOS, OnePlus OxygenOS, and Pixel.
+Native Android port of [Freefall](https://github.com/walidboulanouar/freefall), built with Kotlin and Jetpack Compose for Android 8.0+ (API 26+).
 
-## Architecture & Component Mapping
+The target is the same Freefall product on Android, not a generic assistant dashboard: the command box, Canopy Drop, modes, task activity, onboarding, History and Settings follow the macOS app's visual language. Android-specific system permission pages, AccessibilityService, MediaProjection and overlay restrictions use Android-native flows.
 
-| Upstream Freefall (`src/freefall/`) | Android Implementation (`ai.freefall.android`) |
-| --- | --- |
-| `commands.py`, `draw.py`, `open_links.py` | `core/CommandParser.kt`, `core/OpenLinks.kt` (allowlist grammar, smart quotes, secret refusal overlay sanitizer, URL/mailto validator) |
-| `instant.py`, `clock.py`, `types.py` | `core/InstantCommands.kt`, `core/Protocol.kt` (Big-Endian 13-byte `>BdI` codec, Six-Clocks telemetry, `AxElement`) |
-| `safety/gate.py`, `safety/acting.py`, `safety/killswitch.py` | `core/SafetyGate.kt`, `core/Decider.kt`, `core/KillSwitch.kt` (`DRY_RUN`/`GUIDE` barriers, `TypedLine`, Cyrillic/Greek homoglyph & zero-width normalization, fail-closed `Decider`) |
-| `privacy.py`, `redact.py`, `capture/gate.py` | `core/PrivacyGuard.kt`, `core/Redact.kt`, `capture/ScreenCaptureService.kt` (`MediaProjection` + `ChangeGate`, password rect blackout, Private Mode app lock & cloud screenshot block) |
-| `brain/prompt.py`, `brain/stream_guard.py`, `brain/loop.py` | `brain/PromptBuilder.kt`, `brain/StreamGuard.kt`, `brain/BrainLoop.kt` |
-| `tasks/routines.py`, `app_notes.py` | `core/RoutinesStore.kt`, `core/AppNotesAndMemory.kt` (structured `(role, label, wordIndex)` replay + secret exclusion) |
-| `server/session.py`, `providers/` | `net/BrainClient.kt`, `net/PlannerProviders.kt` (Protocol v1 WebSocket + Gemini SSE + OpenAI-Compatible SSE + Offline AX rules + `CredentialVault`) |
-| `audio/` | `audio/VoiceEngine.kt` (`SpeechRecognizer` partial/final + `"stop"` cancel, 24kHz PCM16 `AudioRecord` RMS VAD, `TextToSpeech` barge-in) |
-| Desktop AX + Input drivers | `accessibility/FreefallAccessibilityService.kt`, `execution/CommandExecutor.kt` (leak-free hierarchy walk, `stale_target` check, gestures, `ExecutionVerifier`) |
-| Companion Overlay + Control Deck | `overlay/FloatingCompanionService.kt`, `ui/OnboardingScreen.kt`, `ui/ControlDeckScreen.kt`, `ui/FreefallViewModel.kt` |
+## Project surfaces
 
-## Building & Testing in Android Studio
+- `android/` is the native Android application and is the source used to build the APK.
+- `src/`, `server.ts` and the AI Studio assets are the browser-based project preview/simulator. They are not embedded into the native APK and do not control its Compose screens.
 
-> **Note**: This workspace web container does not ship JDK, Gradle, or the Android SDK, so the `.apk` must be compiled locally or in CI with JDK 17 + Android SDK 35. If `gradle/wrapper/gradle-wrapper.jar` is not present locally, run `gradle wrapper` once or open `android/` directly in **Android Studio Ladybug / Meerkat** (which auto-configures the wrapper).
+## Freefall interface port
+
+The Android command box follows the macOS layout: Drop mark and connection state, prompt/microphone field, instant-command hint, four execution modes, current activity/answer, recent activity, and separate History and Settings destinations. The theme carries the shared canopy orange, sky blue, hold amber, cutaway red, landed green, compact type scale, neutral surfaces and rounded card/field radii.
+
+Android replaces macOS-only controls with platform equivalents. For example, Android requires Accessibility approval for app interaction, explicit MediaProjection approval for every capture session, microphone runtime permission and the system overlay permission. Protected `FLAG_SECURE` windows are not captured.
+
+## Build and test
+
+A GitHub Actions workflow builds and tests the native application on every push to `main` and can also be started manually from the Actions tab. It uploads an installable debug-signed APK as an Actions artifact and refreshes the `android-latest` prerelease asset.
+
+The CI build uses JDK 17, Gradle 8.10.2, Android SDK 35, and the Gradle project under this directory. The debug keystore is cached between CI runs so consecutive debug APKs keep the same signing identity and can update an earlier CI-installed build.
+
+For a local Android Studio build, open this `android/` directory as the project and run:
 
 ```bash
-cd android
-./gradlew testDebugUnitTest
-./gradlew assembleDebug
+gradle testDebugUnitTest
+gradle assembleDebug
 ```
 
-Debug APK output path: `app/build/outputs/apk/debug/app-debug.apk`.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Vivo T4X (Funtouch OS 15 / Android 15) Setup Checklist
+## Architecture & component mapping
 
-1. **Restricted Settings**: On sideloaded APKs (Android 13–15), open **Settings -> Apps -> See all apps -> Freefall -> ⋮ (top-right) -> Allow restricted settings** and authenticate before enabling Accessibility.
-2. **Enable Accessibility**: Open **Settings -> Shortcuts & accessibility -> Accessibility -> Freefall -> On**.
-3. **Display Over Other Apps**: Enable overlay permission for Canopy Drop & Guide ink canvas.
-4. **Battery & Autostart**:
-   - **Settings -> Battery -> Background power consumption management -> Freefall -> High background power usage**.
-   - **iManager -> App manager -> Autostart -> Freefall -> On**.
+| Freefall subsystem | Android implementation |
+| --- | --- |
+| Command parsing and instant actions | `core/CommandParser.kt`, `core/InstantCommands.kt` |
+| Safety gate and kill switch | `core/SafetyGate.kt`, `core/Decider.kt`, `core/KillSwitch.kt` |
+| Privacy and redaction | `core/PrivacyGuard.kt`, `core/Redact.kt`, `capture/ScreenCaptureService.kt` |
+| Planner orchestration | `brain/PromptBuilder.kt`, `brain/StreamGuard.kt`, `brain/BrainLoop.kt` |
+| Providers and protocol | `net/BrainClient.kt`, `net/PlannerProviders.kt` |
+| Voice | `audio/VoiceEngine.kt` |
+| Accessibility and execution | `accessibility/FreefallAccessibilityService.kt`, `execution/CommandExecutor.kt` |
+| Canopy Drop and Guide ink | `overlay/FloatingCompanionService.kt` |
+| Command box, History, Settings and onboarding | `ui/ControlDeckScreen.kt`, `ui/OnboardingScreen.kt`, `ui/Theme.kt` |
 
-## Legitimate Android Platform & Security Boundaries
+## Android platform boundaries
 
-1. **`FLAG_SECURE` Protected Windows**: Banking apps, DRM video players, and incognito tabs set `WindowManager.LayoutParams.FLAG_SECURE`. Android OS blanks those pixels in `MediaProjection` by design; Freefall respects `FLAG_SECURE` and does not bypass OS window flags.
-2. **Per-Session `MediaProjection` Consent**: Android 14/15 requires the system *"Start recording or casting?"* dialog per capture session and shows a persistent status bar icon while active.
-3. **No Arbitrary Shell (`shell` / `bash`)**: Non-rooted Android apps cannot spawn interactive system shells against other apps; shell verbs are strictly refused by `SafetyGate`, replaced by legitimate `AccessibilityService` gestures, `PackageManager` launches, and `ACTION_VIEW` intents.
-4. **System Lockscreen / Keyguard**: Android blocks third-party Accessibility injection over the secure lockscreen PIN/biometric UI.
+1. **Protected windows:** apps using `FLAG_SECURE` (including some banking, DRM and private-browser screens) are blanked by Android. Freefall does not bypass this.
+2. **Screen capture:** Android 14+ requires user consent for each MediaProjection session and shows the platform's recording indicator.
+3. **Secure lock screen:** Android does not permit third-party accessibility input over the PIN/biometric keyguard.
+4. **Device variation:** Vivo, Samsung, Xiaomi, OnePlus and Pixel each expose different battery/autostart controls. Setup shows device-specific guidance; manufacturer settings may still differ by OS update.
+
+## Vivo T4X setup notes
+
+On some Vivo/Funtouch OS builds, sideloaded apps need **Settings → Apps → Freefall → ⋮ → Allow restricted settings** before Accessibility can be enabled. Then enable Freefall under Accessibility, grant Display over other apps, and allow background use in the device's battery/autostart controls.

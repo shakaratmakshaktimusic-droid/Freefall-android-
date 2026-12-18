@@ -1,31 +1,52 @@
 package ai.freefall.android.ui
 
+import ai.freefall.android.R
 import ai.freefall.android.audio.VoiceStatus
+import ai.freefall.android.core.BuddyState
 import ai.freefall.android.core.DeviceCompatibility
 import ai.freefall.android.core.FreefallMode
 import ai.freefall.android.core.KillSwitch
 import ai.freefall.android.net.BrainConnectionState
 import ai.freefall.android.net.ProviderType
+import ai.freefall.android.overlay.FloatingCompanionService
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 
-private enum class DeckTab(val label: String) {
-    TASK("Task"),
-    PROVIDERS("Providers"),
-    ROUTINES("Routines"),
-    PRIVACY("Privacy"),
-}
+private enum class DeckTab { HOME, HISTORY, SETTINGS }
+private enum class SettingsTab(val label: String) { GENERAL("General"), MODELS("Models"), ROUTINES("Routines"), PRIVACY("Privacy") }
 
 @Composable
 fun ControlDeckScreen(
@@ -39,7 +60,10 @@ fun ControlDeckScreen(
     onRequestMic: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var selectedTab by remember { mutableStateOf(DeckTab.TASK) }
+    var selectedTab by remember { mutableStateOf(DeckTab.HOME) }
+    var settingsTab by remember { mutableStateOf(SettingsTab.GENERAL) }
+    var input by remember { mutableStateOf("") }
+    var historyQuery by remember { mutableStateOf("") }
 
     val mode by vm.mode.collectAsState()
     val providerType by vm.providerType.collectAsState()
@@ -60,239 +84,528 @@ fun ControlDeckScreen(
     val candidate by vm.candidateRoutine.collectAsState()
     val notesBuckets by vm.notesBuckets.collectAsState()
     val memoryFacts by vm.memoryFacts.collectAsState()
+    val buddyState by FloatingCompanionService.buddyState.collectAsState()
 
-    var input by remember { mutableStateOf("") }
+    val statusLabel = when (providerType) {
+        ProviderType.GEMINI -> if (vm.hasGeminiKey()) "Ready · Gemini" else "Set up Gemini"
+        ProviderType.OPENAI_COMPATIBLE -> "OpenAI-compatible"
+        ProviderType.OFFLINE -> "Offline rules"
+        ProviderType.BRAIN_WS -> when (brainState) {
+            BrainConnectionState.CONNECTED -> "Connected"
+            BrainConnectionState.CONNECTING, BrainConnectionState.RECONNECTING -> "Connecting"
+            BrainConnectionState.ERROR -> "Not reachable"
+            BrainConnectionState.DISCONNECTED -> "Not connected"
+        }
+    }
+    val statusColor = when {
+        providerType == ProviderType.BRAIN_WS && brainState == BrainConnectionState.CONNECTED -> FreefallColors.Landed
+        providerType == ProviderType.BRAIN_WS && brainState == BrainConnectionState.ERROR -> FreefallColors.Cutaway
+        providerType == ProviderType.GEMINI && !vm.hasGeminiKey() -> FreefallColors.Hold
+        else -> FreefallColors.Canopy
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
     ) {
-        // Header + Canopy Drop + Stop
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text("Freefall", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    "AX:${if (accessibilityGranted) "On" else "Off"} · Vision:${if (captureActive) "On" else "Off"} · ${providerType.name.lowercase()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = onStartOverlayService) {
-                    Text(if (overlayGranted) "Drop" else "Overlay")
-                }
-                Button(
-                    onClick = { KillSwitch.triggerPanicStop() },
-                    colors = ButtonDefaults.buttonColors(containerColor = FreefallColors.Cutaway),
-                ) {
-                    Text("Stop")
-                }
-            }
-        }
-
-        // Primary Deck Tabs
-        TabRow(selectedTabIndex = selectedTab.ordinal) {
-            DeckTab.entries.forEach { tab ->
-                Tab(
-                    selected = selectedTab == tab,
-                    onClick = { selectedTab = tab },
-                    text = { Text(tab.label) },
-                )
-            }
-        }
-
-        // Safety Gate 60s confirmation banner (visible across all tabs)
-        pending?.let { conf ->
-            Surface(
-                color = FreefallColors.Hold.copy(alpha = 0.20f),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Safety Gate (${conf.secondsLeft}s): ${conf.reason}", fontWeight = FontWeight.SemiBold)
-                    Text(conf.command, style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.approveConfirmation(false) }) { Text("Cancel") }
-                        Button(onClick = { vm.approveConfirmation(true) }) { Text("Allow Now") }
-                    }
-                }
-            }
-        }
-
-        when (selectedTab) {
-            DeckTab.TASK -> {
-                // 4 Execution Modes
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FreefallMode.entries.forEach { m ->
-                        FilterChip(
-                            selected = mode == m,
-                            onClick = { vm.setMode(m) },
-                            label = { Text(m.name.lowercase().replace('_', '-')) },
-                        )
-                    }
-                }
-
-                // Quick Toggles + Screen Share
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = privateMode, onCheckedChange = vm::togglePrivateMode)
-                        Text("Private")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = speakReplies, onCheckedChange = vm::toggleSpeakReplies)
-                        Text("Speak")
-                    }
-                    OutlinedButton(onClick = onRequestProjection) {
-                        Text(if (captureActive) "Re-share" else "Share Screen")
-                    }
-                }
-
-                // Voice Partial / Error Feedback
-                if (voiceStatus == VoiceStatus.LISTENING || voiceStatus == VoiceStatus.PROCESSING || partialTranscript.isNotBlank()) {
-                    Surface(
-                        color = FreefallColors.Sky.copy(alpha = 0.16f),
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth(),
+        Column(modifier = Modifier.fillMaxSize()) {
+            when (selectedTab) {
+                DeckTab.HOME -> {
+                    FreefallHeader(
+                        status = statusLabel,
+                        statusColor = statusColor,
+                        onSettings = { selectedTab = DeckTab.SETTINGS; settingsTab = SettingsTab.GENERAL },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            text = if (partialTranscript.isNotBlank()) "Hearing: \"$partialTranscript\"" else "Listening for voice command (say \"stop\" to cancel)...",
-                            modifier = Modifier.padding(10.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                voiceError?.let { vErr ->
-                    Text(vErr, color = FreefallColors.Cutaway, style = MaterialTheme.typography.bodySmall)
-                }
+                        if (brainError != null && providerType == ProviderType.BRAIN_WS) {
+                            FreefallNotice(brainError!!, FreefallColors.Cutaway)
+                        }
+                        pending?.let { conf ->
+                            FreefallCard(border = FreefallColors.Hold.copy(alpha = 0.55f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Safety Gate", fontWeight = FontWeight.SemiBold, color = FreefallColors.Hold)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("${conf.secondsLeft}s", style = MaterialTheme.typography.labelMedium, color = FreefallColors.Hold)
+                                }
+                                Text(conf.reason, style = MaterialTheme.typography.bodyMedium)
+                                Text(conf.command, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { vm.approveConfirmation(false) }) { Text("Cancel") }
+                                    Button(
+                                        onClick = { vm.approveConfirmation(true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = FreefallColors.Canopy),
+                                    ) { Text("Now") }
+                                }
+                            }
+                        }
 
-                // Routine Candidate Prompt after successful Private Mode task
-                candidate?.let { cand ->
-                    var candName by remember(cand.id) { mutableStateOf(cand.suggestedName) }
-                    Surface(
-                        color = FreefallColors.Landed.copy(alpha = 0.16f),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Save shortcut for ${cand.appName}?", fontWeight = FontWeight.SemiBold)
-                            OutlinedTextField(
-                                value = candName,
-                                onValueChange = { candName = it },
-                                label = { Text("Routine Name") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                        // The command field is the centre of Freefall on macOS and Android.
+                        Surface(
+                            color = FreefallColors.surfaceSunken(),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, FreefallColors.hairline()),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.heightIn(min = 48.dp).padding(start = 5.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (!vm.voiceEngine.hasRecordPermission()) onRequestMic()
+                                        else vm.toggleVoiceListening()
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Mic,
+                                        contentDescription = if (voiceStatus == VoiceStatus.LISTENING) "Stop listening" else "Talk to Freefall",
+                                        tint = if (voiceStatus == VoiceStatus.LISTENING) FreefallColors.Canopy else FreefallColors.Canopy,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (input.isEmpty()) {
+                                        Text("Ask Freefall to do something", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                                    }
+                                    BasicTextField(
+                                        value = input,
+                                        onValueChange = { input = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 13.sp,
+                                        ),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                        keyboardActions = KeyboardActions(onSend = {
+                                            if (input.isNotBlank()) {
+                                                vm.submitPrompt(input)
+                                                input = ""
+                                            }
+                                        }),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (input.isNotBlank()) {
+                                            vm.submitPrompt(input)
+                                            input = ""
+                                        }
+                                    },
+                                    enabled = input.isNotBlank(),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(Icons.Filled.Send, contentDescription = "Send command", tint = FreefallColors.Canopy)
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (voiceStatus == VoiceStatus.LISTENING) "Listening…" else "Tap the microphone to talk",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = vm::dismissCandidateRoutine) { Text("Dismiss") }
-                                Button(onClick = { vm.saveCandidateRoutine(candName) }) { Text("Save Routine") }
+                            Spacer(Modifier.weight(1f))
+                            Text("Instant: “scroll down”", style = MaterialTheme.typography.labelSmall, color = FreefallColors.Ink3)
+                        }
+                        partialTranscript.takeIf { it.isNotBlank() }?.let {
+                            FreefallNotice("Hearing: “$it”", FreefallColors.Sky)
+                        }
+                        voiceError?.let { FreefallNotice(it, FreefallColors.Cutaway) }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Mode", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.weight(1f))
+                                Text(providerType.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                FreefallMode.entries.forEach { item ->
+                                    val selected = mode == item
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (selected) FreefallColors.Canopy else FreefallColors.surfaceSunken())
+                                            .clickable { vm.setMode(item) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            modeLabel(item),
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                            Text(modeDescription(mode), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        candidate?.let { cand ->
+                            var candidateName by remember(cand.id) { mutableStateOf(cand.suggestedName) }
+                            FreefallCard(border = FreefallColors.Landed.copy(alpha = 0.55f)) {
+                                Text("Save this shortcut?", fontWeight = FontWeight.SemiBold)
+                                Text(cand.appName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                OutlinedTextField(
+                                    value = candidateName,
+                                    onValueChange = { candidateName = it },
+                                    label = { Text("Routine name") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = vm::dismissCandidateRoutine) { Text("Dismiss") }
+                                    Button(onClick = { vm.saveCandidateRoutine(candidateName) }) { Text("Save") }
+                                }
+                            }
+                        }
+
+                        if (buddyState != BuddyState.IDLE && buddyState != BuddyState.DONE) {
+                            FreefallCard {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FreefallStatusDot(statusColorFor(buddyState))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Now · ${buddyState.name.lowercase().replace('_', ' ')}", fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { KillSwitch.triggerPanicStop() }) {
+                                        Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Stop")
+                                    }
+                                }
+                                logs.firstOrNull()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                        }
+
+                        val latestAnswer = logs.firstOrNull {
+                            it.startsWith("Freefall:") || it.startsWith("Planner error:") || it.startsWith("Planner failed:")
+                        }
+                        latestAnswer?.let { answer ->
+                            FreefallCard {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (answer.startsWith("Freefall:")) "Answer" else "What happened", fontWeight = FontWeight.SemiBold)
+                                }
+                                Text(
+                                    answer.substringAfter(':').trim(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        clocks.firstOrNull()?.let { latest ->
+                            Text(
+                                "Six clocks  ·  obs ${latest.obsMs} ms  ·  net ${latest.netMs} ms  ·  think ${latest.infMs} ms  ·  total ${latest.totalMs} ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Recent", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = { selectedTab = DeckTab.HISTORY }) { Text("See all") }
+                            }
+                            if (logs.isEmpty()) {
+                                Text("Nothing yet. Ask for something above.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                logs.take(5).forEach { line -> ActivityRow(line) }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    FreefallFooter(
+                        onHistory = { selectedTab = DeckTab.HISTORY },
+                        onSettings = { selectedTab = DeckTab.SETTINGS; settingsTab = SettingsTab.GENERAL },
+                        onDrop = onStartOverlayService,
+                        overlayGranted = overlayGranted,
+                    )
+                }
+                DeckTab.HISTORY -> {
+                    FreefallSubHeader("History", onBack = { selectedTab = DeckTab.HOME })
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = historyQuery,
+                            onValueChange = { historyQuery = it },
+                            label = { Text("Search tasks and activity") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val filtered = logs.filter { historyQuery.isBlank() || it.contains(historyQuery, ignoreCase = true) }
+                        if (filtered.isEmpty()) {
+                            Text(if (logs.isEmpty()) "No tasks yet" else "No activity matches your search", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text("Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            filtered.forEach { ActivityRow(it) }
+                        }
+                        clocks.forEachIndexed { index, clock ->
+                            FreefallCard {
+                                Text(if (index == 0) "Latest timing" else "Timing", fontWeight = FontWeight.SemiBold)
+                                Text("${clock.path} · observation ${clock.obsMs} ms · network ${clock.netMs} ms · inference ${clock.infMs} ms · total ${clock.totalMs} ms", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
-                }
-
-                // Prompt + Voice Mic + Run
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        placeholder = { Text("Ask Freefall (scroll, back, open Wallet)...") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
+                    FreefallFooter(
+                        onHistory = { selectedTab = DeckTab.HOME },
+                        onSettings = { selectedTab = DeckTab.SETTINGS; settingsTab = SettingsTab.GENERAL },
+                        onDrop = onStartOverlayService,
+                        overlayGranted = overlayGranted,
                     )
-                    OutlinedButton(onClick = {
-                        if (!vm.voiceEngine.hasRecordPermission()) {
-                            onRequestMic()
-                        } else {
-                            vm.toggleVoiceListening()
+                }
+                DeckTab.SETTINGS -> {
+                    FreefallSubHeader("Settings", onBack = { selectedTab = DeckTab.HOME })
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SettingsTab.entries.forEach { item ->
+                            val chosen = settingsTab == item
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(7.dp))
+                                    .background(if (chosen) FreefallColors.Canopy else FreefallColors.surfaceSunken())
+                                    .clickable { settingsTab = item }
+                                    .padding(horizontal = 13.dp, vertical = 8.dp),
+                            ) {
+                                Text(item.label, color = if (chosen) Color.White else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
+                            }
                         }
-                    }) {
-                        Text(if (voiceStatus == VoiceStatus.LISTENING) "Mute" else "Mic")
                     }
-                    Button(onClick = {
-                        vm.submitPrompt(input)
-                        input = ""
-                    }) {
-                        Text("Run")
+                    when (settingsTab) {
+                        SettingsTab.GENERAL -> {
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                FreefallCard {
+                                    Text("Behaviour", fontWeight = FontWeight.SemiBold)
+                                    Text("Choose how Freefall carries out actions.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = speakReplies, onCheckedChange = vm::toggleSpeakReplies)
+                                        Column {
+                                            Text("Speak replies")
+                                            Text("Read answers aloud.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = confirmBeforeCommit, onCheckedChange = vm::toggleConfirmBeforeCommit)
+                                        Column {
+                                            Text("Confirm risky actions")
+                                            Text("Pause before sending, deleting, paying or entering credentials.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = memoryEnabled, onCheckedChange = vm::toggleMemoryEnabled)
+                                        Column {
+                                            Text("Personal memory")
+                                            Text("Use saved non-private preferences in planning.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                FreefallCard {
+                                    Text("Android capabilities", fontWeight = FontWeight.SemiBold)
+                                    Text("These system permissions replace the macOS Accessibility and Screen Recording prompts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = onRequestProjection) { Text(if (captureActive) "Screen shared" else "Share screen") }
+                                        OutlinedButton(onClick = onRequestMic) { Text("Microphone") }
+                                    }
+                                    Text("Accessibility: ${if (accessibilityGranted) "Allowed" else "Not allowed"}  ·  Overlay: ${if (overlayGranted) "Allowed" else "Not allowed"}  ·  Battery: ${if (ignoringBatteryOpt) "Unrestricted" else "Restricted"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        SettingsTab.MODELS -> Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+                            ProvidersPanel(vm, providerType, brainState, brainError)
+                        }
+                        SettingsTab.ROUTINES -> Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+                            RoutinesAndNotesPanel(vm, savedRoutines, notesBuckets, memoryFacts, memoryEnabled)
+                        }
+                        SettingsTab.PRIVACY -> Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+                            PrivacyAndHealthPanel(
+                                vm = vm,
+                                privateMode = privateMode,
+                                privatePkg = privatePkg,
+                                confirmBeforeCommit = confirmBeforeCommit,
+                                accessibilityGranted = accessibilityGranted,
+                                overlayGranted = overlayGranted,
+                                captureActive = captureActive,
+                                ignoringBatteryOpt = ignoringBatteryOpt,
+                                onRequestMic = onRequestMic,
+                                onRequestProjection = onRequestProjection,
+                                onOpenAppInfo = { ctx.startActivity(DeviceCompatibility.openAppInfoIntent(ctx)) },
+                                onOpenA11y = { ctx.startActivity(DeviceCompatibility.openAccessibilitySettingsIntent()) },
+                                onOpenOverlay = { ctx.startActivity(DeviceCompatibility.openOverlayPermissionIntent(ctx)) },
+                                onOpenBattery = { ctx.startActivity(DeviceCompatibility.requestIgnoreBatteryOptimizationIntent(ctx)) },
+                            )
+                        }
                     }
-                }
-
-                if (clocks.isNotEmpty()) {
-                    val latest = clocks.first()
-                    Text(
-                        "Six-Clocks (${latest.path}): obs ${latest.obsMs}ms · net ${latest.netMs}ms · inf ${latest.infMs}ms · app ${latest.appMs}ms · total ${latest.totalMs}ms",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
+                    FreefallFooter(
+                        onHistory = { selectedTab = DeckTab.HISTORY },
+                        onSettings = { selectedTab = DeckTab.HOME },
+                        onDrop = onStartOverlayService,
+                        overlayGranted = overlayGranted,
                     )
                 }
-
-                HorizontalDivider()
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(logs) { line ->
-                        Text(line, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-
-            DeckTab.PROVIDERS -> {
-                ProvidersPanel(
-                    vm = vm,
-                    providerType = providerType,
-                    brainState = brainState,
-                    brainError = brainError,
-                )
-            }
-
-            DeckTab.ROUTINES -> {
-                RoutinesAndNotesPanel(
-                    vm = vm,
-                    savedRoutines = savedRoutines,
-                    notesBuckets = notesBuckets,
-                    memoryFacts = memoryFacts,
-                    memoryEnabled = memoryEnabled,
-                )
-            }
-
-            DeckTab.PRIVACY -> {
-                PrivacyAndHealthPanel(
-                    vm = vm,
-                    privateMode = privateMode,
-                    privatePkg = privatePkg,
-                    confirmBeforeCommit = confirmBeforeCommit,
-                    accessibilityGranted = accessibilityGranted,
-                    overlayGranted = overlayGranted,
-                    captureActive = captureActive,
-                    ignoringBatteryOpt = ignoringBatteryOpt,
-                    onRequestMic = onRequestMic,
-                    onRequestProjection = onRequestProjection,
-                    onOpenAppInfo = { ctx.startActivity(DeviceCompatibility.openAppInfoIntent(ctx)) },
-                    onOpenA11y = { ctx.startActivity(DeviceCompatibility.openAccessibilitySettingsIntent()) },
-                    onOpenOverlay = { ctx.startActivity(DeviceCompatibility.openOverlayPermissionIntent(ctx)) },
-                    onOpenBattery = { ctx.startActivity(DeviceCompatibility.requestIgnoreBatteryOptimizationIntent(ctx)) },
-                )
             }
         }
     }
+}
+
+@Composable
+private fun FreefallHeader(status: String, statusColor: Color, onSettings: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Image(painterResource(R.drawable.ic_freefall_drop), contentDescription = null, modifier = Modifier.size(24.dp))
+        Text("Freefall", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.weight(1f))
+        FreefallStatusDot(statusColor)
+        Text(status, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        IconButton(onClick = onSettings, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.Settings, contentDescription = "Settings", modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun FreefallSubHeader(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
+        }
+        Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun FreefallStatusDot(color: Color) {
+    Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+}
+
+@Composable
+private fun FreefallCard(
+    border: Color? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, border ?: FreefallColors.hairline()),
+        shadowElevation = 1.dp,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
+    }
+}
+
+@Composable
+private fun FreefallNotice(message: String, accent: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+            .background(accent.copy(alpha = 0.10f)).padding(10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        FreefallStatusDot(accent)
+        Text(message, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ActivityRow(line: String) {
+    val accent = when {
+        line.contains("blocked", true) || line.contains("denied", true) || line.contains("error", true) -> FreefallColors.Cutaway
+        line.contains("done", true) || line.contains("success", true) -> FreefallColors.Landed
+        line.startsWith("You:") -> FreefallColors.Sky
+        else -> FreefallColors.Canopy
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        FreefallStatusDot(accent)
+        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun FreefallFooter(
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+    onDrop: () -> Unit,
+    overlayGranted: Boolean,
+) {
+    HorizontalDivider(color = FreefallColors.hairline())
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        TextButton(onClick = onHistory, contentPadding = PaddingValues(0.dp)) {
+            Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("History", fontSize = 12.sp)
+        }
+        TextButton(onClick = onSettings, contentPadding = PaddingValues(0.dp)) {
+            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Settings", fontSize = 12.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onDrop, contentPadding = PaddingValues(0.dp)) {
+            Text(if (overlayGranted) "Show Drop" else "Enable Drop", fontSize = 12.sp, color = FreefallColors.Canopy)
+        }
+    }
+}
+
+@Composable
+private fun modeLabel(mode: FreefallMode): String = when (mode) {
+    FreefallMode.DRY_RUN -> "Dry-run"
+    FreefallMode.BACKGROUND -> "Background"
+    FreefallMode.DRIVE -> "Drive"
+    FreefallMode.GUIDE -> "Guide"
+}
+
+@Composable
+private fun modeDescription(mode: FreefallMode): String = when (mode) {
+    FreefallMode.DRY_RUN -> "Preview every planned action before it touches an app."
+    FreefallMode.BACKGROUND -> "Work in the background where Android permits it."
+    FreefallMode.DRIVE -> "Carry out actions in the foreground after safety checks."
+    FreefallMode.GUIDE -> "Show guidance and drawings without taking control."
+}
+
+@Composable
+private fun statusColorFor(state: BuddyState): Color = when (state) {
+    BuddyState.WAITING, BuddyState.CONFIRMING -> FreefallColors.Hold
+    BuddyState.ERROR -> FreefallColors.Cutaway
+    BuddyState.DONE -> FreefallColors.Landed
+    BuddyState.OFFLINE -> FreefallColors.Ink3
+    else -> FreefallColors.Canopy
 }
 
 @Composable
