@@ -223,7 +223,12 @@ class FloatingCompanionService : Service() {
         dropBadge.setOnTouchListener(dragListener)
         label.setOnTouchListener(dragListener)
 
-        runCatching { wm?.addView(root, widgetParams) }
+        val overlayAdded = runCatching {
+            val manager = wm ?: error("WindowManager unavailable")
+            manager.addView(root, widgetParams)
+            true
+        }.getOrDefault(false)
+        _overlayActive.value = overlayAdded
 
         observeStateFlows()
     }
@@ -268,6 +273,7 @@ class FloatingCompanionService : Service() {
     }
 
     override fun onDestroy() {
+        _overlayActive.value = false
         fadeJob?.cancel()
         serviceScope.cancel()
         inkCanvasView?.let { runCatching { wm?.removeView(it) } }
@@ -518,6 +524,9 @@ class FloatingCompanionService : Service() {
 
         private val _buddyState = MutableStateFlow(BuddyState.IDLE)
         val buddyState: StateFlow<BuddyState> = _buddyState.asStateFlow()
+
+        private val _overlayActive = MutableStateFlow(false)
+        val overlayActive: StateFlow<Boolean> = _overlayActive.asStateFlow()
 
         private val _dropNormX = MutableStateFlow(0.84f)
         private val _dropNormY = MutableStateFlow(0.76f)
