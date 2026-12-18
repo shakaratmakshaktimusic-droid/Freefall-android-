@@ -286,8 +286,8 @@ class FreefallIntegrationTests {
         )
 
         assertTrue("summary=" + outcome.summary + "; logs=" + taskLogs.joinToString(" | "), outcome.ok)
-        assertEquals(2, provider.calls)
-        assertEquals(listOf("press:1"), backend.actions)
+        assertEquals("provider calls; summary=" + outcome.summary + "; logs=" + taskLogs.joinToString(" | "), 2, provider.calls)
+        assertEquals("actions; summary=" + outcome.summary + "; logs=" + taskLogs.joinToString(" | "), listOf("press:1"), backend.actions)
     }
 
     @Test
