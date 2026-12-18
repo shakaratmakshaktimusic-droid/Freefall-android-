@@ -57,11 +57,13 @@ class BrainLoop(
         var failed = false
         var verificationRequired = false
         var noProgressTurns = 0
+        var lastFrameSeq = 0
 
         suspend fun observe(): Pair<List<AxElement>, CapturedFrame?> {
             val at = System.currentTimeMillis()
             val elements = snapshotElements()
             val frame = captureFrame()
+            if (frame != null) lastFrameSeq = frame.seq
             observationMs += (System.currentTimeMillis() - at).coerceAtLeast(1L)
             return elements to frame
         }
@@ -127,7 +129,7 @@ class BrainLoop(
             }
 
             val (elements, frame) = observe()
-            val screenAtTurnStart = signature(elements)
+            val screenAtTurnStart = signature(elements, lastFrameSeq)
             val policy = buildString {
                 appendLine()
                 appendLine("AGENT TURN " + turn + " OF " + MAX_AGENT_TURNS + ".")
@@ -292,7 +294,8 @@ class BrainLoop(
             }
 
             if (mutationCount > 0) {
-                val after = signature(snapshotElements())
+                val (afterElements, _) = observe()
+                val after = signature(afterElements, lastFrameSeq)
                 noProgressTurns = if (after == screenAtTurnStart) noProgressTurns + 1 else 0
             }
             feedback = turnFeedback.joinToString("\n").ifBlank { "No new action was produced; re-evaluate the current screen." }
@@ -332,8 +335,8 @@ class BrainLoop(
         )
     }
 
-    private fun signature(elements: List<AxElement>): Int =
-        elements.map { listOf(it.role, it.label, it.value, it.placeholder, it.bounds, it.enabled) }.hashCode()
+    private fun signature(elements: List<AxElement>, frameSeq: Int): Int =
+        31 * elements.map { listOf(it.role, it.label, it.value, it.placeholder, it.bounds, it.enabled) }.hashCode() + frameSeq
 
     private fun makeOutcome(
         ok: Boolean,
