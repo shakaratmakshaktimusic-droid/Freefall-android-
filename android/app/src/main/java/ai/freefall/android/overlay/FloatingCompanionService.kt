@@ -26,6 +26,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.ViewConfiguration
 import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
@@ -72,6 +73,7 @@ class FloatingCompanionService : Service() {
     private var stateTextView: TextView? = null
     private var confirmCard: LinearLayout? = null
     private var confirmReasonView: TextView? = null
+    private var stopActionView: TextView? = null
     private var companionParams: WindowManager.LayoutParams? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var fadeJob: Job? = null
@@ -128,22 +130,25 @@ class FloatingCompanionService : Service() {
 
         val dropBadge = CompanionDropView(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
-            contentDescription = "Freefall Canopy Drop"
+            contentDescription = "Freefall Drop. Tap to talk or drag to move."
+            isClickable = true
+            isFocusable = true
         }
         val label = TextView(this).apply {
-            text = "Freefall · Idle"
+            text = "Tap Drop to talk"
             setTextColor(Color.WHITE)
             textSize = 12f
             setPadding(dp(8f), 0, dp(10f), 0)
         }
         stateTextView = label
 
-        val listenBtn = pillAction("Talk", 0xFFFF6233.toInt()) { onMicTapListener?.invoke() }
-        val stopBtn = pillAction("Stop", 0xFFE3365A.toInt()) { KillSwitch.triggerPanicStop() }
+        val stopBtn = pillAction("Stop", 0xFFE3365A.toInt()) { KillSwitch.triggerPanicStop() }.apply {
+            visibility = View.GONE
+        }
+        stopActionView = stopBtn
 
         topRow.addView(dropBadge)
         topRow.addView(label)
-        topRow.addView(listenBtn)
         topRow.addView(stopBtn)
         root.addView(topRow)
 
@@ -198,9 +203,11 @@ class FloatingCompanionService : Service() {
         var initialY = 0
         var touchX = 0f
         var touchY = 0f
-        // Only the Drop and its label are drag handles. The old root-level
-        // listener consumed every touch-down and prevented Talk/Stop clicks.
-        val dragListener = View.OnTouchListener { _, ev ->
+        var moved = false
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        // The Drop is both the touch target and the drag handle: tap to talk,
+        // move beyond touch slop to reposition it. The label can also drag.
+        val dragListener = View.OnTouchListener { view, ev ->
             val p = companionParams ?: return@OnTouchListener false
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -208,22 +215,37 @@ class FloatingCompanionService : Service() {
                     initialY = p.y
                     touchX = ev.rawX
                     touchY = ev.rawY
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    p.x = initialX + (ev.rawX - touchX).toInt()
-                    p.y = initialY + (ev.rawY - touchY).toInt()
-                    runCatching { wm?.updateViewLayout(root, p) }
+                    val dx = ev.rawX - touchX
+                    val dy = ev.rawY - touchY
+                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) moved = true
+                    if (moved) {
+                        p.x = initialX + dx.toInt()
+                        p.y = initialY + dy.toInt()
+                        runCatching { wm?.updateViewLayout(root, p) }
+                    }
                     true
                 }
-                MotionEvent.ACTION_UP -> true
+                MotionEvent.ACTION_UP -> {
+                    if (view === dropBadge && !moved) onMicTapListener?.invoke()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }
         dropBadge.setOnTouchListener(dragListener)
         label.setOnTouchListener(dragListener)
 
-        runCatching { wm?.addView(root, widgetParams) }
+        val overlayAdded = runCatching {
+            val manager = wm ?: error("WindowManager unavailable")
+            manager.addView(root, widgetParams)
+            true
+        }.getOrDefault(false)
+        _overlayActive.value = overlayAdded
 
         observeStateFlows()
     }
@@ -268,6 +290,7 @@ class FloatingCompanionService : Service() {
     }
 
     override fun onDestroy() {
+        _overlayActive.value = false
         fadeJob?.cancel()
         serviceScope.cancel()
         inkCanvasView?.let { runCatching { wm?.removeView(it) } }
@@ -518,6 +541,9 @@ class FloatingCompanionService : Service() {
 
         private val _buddyState = MutableStateFlow(BuddyState.IDLE)
         val buddyState: StateFlow<BuddyState> = _buddyState.asStateFlow()
+
+        private val _overlayActive = MutableStateFlow(false)
+        val overlayActive: StateFlow<Boolean> = _overlayActive.asStateFlow()
 
         private val _dropNormX = MutableStateFlow(0.84f)
         private val _dropNormY = MutableStateFlow(0.76f)
