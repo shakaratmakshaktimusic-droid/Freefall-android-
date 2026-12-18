@@ -564,6 +564,7 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         appendLog("You: $trimmed")
+        FloatingCompanionService.updateState(BuddyState.THINKING)
         _candidateRoutine.value = null
 
         val activePkg = FreefallAccessibilityService.activePackage.value.ifEmpty { "android.launcher" }
