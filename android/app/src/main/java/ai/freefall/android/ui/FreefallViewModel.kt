@@ -526,6 +526,32 @@ class FreefallViewModel(app: Application) : AndroidViewModel(app) {
         }
         val trimmed = Redact.scrub(prompt.trim())
         if (trimmed.isEmpty()) return
+        if ((_mode.value == FreefallMode.DRIVE || _mode.value == FreefallMode.BACKGROUND) &&
+            FreefallAccessibilityService.instance == null
+        ) {
+            val message = "Cannot start this task: Android Accessibility is not enabled. Enable Freefall in Android Accessibility settings, then try again."
+            appendLog(message)
+            FloatingCompanionService.updateState(BuddyState.ERROR)
+            return
+        }
+        if (!_privateMode.value) {
+            val providerProblem = when (_providerType.value) {
+                ProviderType.GEMINI -> if (!hasGeminiKey()) "Gemini is selected, but its API key is missing. Add it in Settings → Models." else null
+                ProviderType.ANTHROPIC -> if (!hasAnthropicKey()) "Anthropic is selected, but its API key is missing. Add it in Settings → Models." else null
+                ProviderType.OPENAI_COMPATIBLE -> {
+                    val endpoint = vault.getOpenAiEndpoint()
+                    if (vault.getOpenAiKey().isBlank() && !isLocalLoopbackEndpoint(endpoint)) {
+                        "The selected OpenAI-compatible endpoint needs an API key, unless it is a local endpoint such as Ollama."
+                    } else null
+                }
+                else -> null
+            }
+            if (providerProblem != null) {
+                appendLog(providerProblem)
+                FloatingCompanionService.updateState(BuddyState.ERROR)
+                return
+            }
+        }
         appendLog("You: $trimmed")
         _candidateRoutine.value = null
 
