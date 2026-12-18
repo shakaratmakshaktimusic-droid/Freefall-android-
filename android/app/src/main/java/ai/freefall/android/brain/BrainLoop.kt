@@ -193,7 +193,7 @@ class BrainLoop(
                 lastCommand = parsed.raw
                 if (parsed.verb == "done") {
                     summary = parsed.text?.takeIf { it.isNotBlank() } ?: "Task completed."
-                    if (mutationCount > 0) {
+                    if (mutationCount > 0 && mode != FreefallMode.DRY_RUN) {
                         verificationRequired = true
                         turnFeedback.add("Completion was requested after an action; checking the updated screen before accepting it.")
                         handoff = true
