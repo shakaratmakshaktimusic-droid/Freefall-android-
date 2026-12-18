@@ -156,7 +156,7 @@ class FreefallCoreTests {
 
     @Test
     fun streamGuardDetectsRepeatedLineLoops() {
-        val guard = StreamGuard(repeatLimit = 3)
+        val guard = StreamGuard(maxRepeats = 2)
         assertTrue(guard.acceptLine("scroll 0 -400"))
         assertTrue(guard.acceptLine("scroll 0 -400"))
         assertFalse(guard.acceptLine("scroll 0 -400"))
