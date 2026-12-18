@@ -264,6 +264,9 @@ fun FreefallHomeScreen(
                 if (provider == ProviderType.OFFLINE) {
                     InlineNotice("Offline Rules is limited to simple, clearly matched controls. It is not a general-purpose AI agent. Configure an AI planner in Settings → Models for natural-language tasks.", FreefallColors.Hold)
                 }
+                if (mode == FreefallMode.BACKGROUND) {
+                    InlineNotice("Android limitation: this mode does not provide desktop Freefall's true background-app control. Actions may affect the app currently on screen; keep the target app visible.", FreefallColors.Hold)
+                }
                 if ((mode == FreefallMode.DRIVE || mode == FreefallMode.BACKGROUND || mode == FreefallMode.GUIDE) && !accessibilityGranted) {
                     InlineNotice("Android Accessibility is not enabled. Freefall cannot read controls or perform actions until you enable it in Settings.", FreefallColors.Cutaway)
                 } else if ((mode == FreefallMode.DRIVE || mode == FreefallMode.BACKGROUND) && !captureActive) {
