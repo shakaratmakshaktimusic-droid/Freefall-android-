@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.FreefallAndroid" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#0E1222</item>
-        <item name="android:navigationBarColor">#0E1222</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#FF7048</item>
+        <item name="android:statusBarColor">#131419</item>
+        <item name="android:navigationBarColor">#131419</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#131419</item>
     </style>
 </resources>
