@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Freefall</string>
-    <string name="accessibility_service_label">Freefall Companion Control</string>
-    <string name="accessibility_service_description">Lets Freefall read screen structure (#N nodes), respect password blackout fields, and perform user-approved taps and scrolls on Android.</string>
+    <string name="accessibility_service_label">Freefall Screen Control</string>
+    <string name="accessibility_service_description">Lets Freefall read visible app controls and perform user-authorized actions. Password values are never read.</string>
 </resources>
