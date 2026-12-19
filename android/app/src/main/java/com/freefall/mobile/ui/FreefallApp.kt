@@ -153,7 +153,7 @@ fun FreefallApp(
   }
  }
 }
-@Composable private fun SettingsPage(vm:FreefallViewModel,state:FreefallUiState,onShare:()->Unit,onA11y:()->Unit){
+@Composable private fun ColumnScope.SettingsPage(vm:FreefallViewModel,state:FreefallUiState,onShare:()->Unit,onA11y:()->Unit){
  Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
   ContentCard{
    Text("Models",color=Ink,fontWeight=FontWeight.SemiBold,fontSize=17.sp);Text("Demo is local and needs no key. Choose a connected planner for open-ended tasks.",color=Muted,fontSize=12.sp)
