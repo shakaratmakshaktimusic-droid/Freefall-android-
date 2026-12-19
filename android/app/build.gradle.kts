@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "ai.freefall.android"
+    namespace = "com.freefall.mobile"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "ai.freefall.android"
+        applicationId = "com.freefall.mobile"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
