@@ -1,5 +1,6 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod
--keep class ai.freefall.android.core.** { *; }
+-keep class com.freefall.mobile.core.** { *; }
+-keep class com.freefall.mobile.agent.** { *; }
 -keepclassmembers class * {
     @kotlinx.serialization.Serializable <fields>;
 }
