@@ -16,4 +16,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "FreefallAndroid"
 include(":app")
-include(":app-v2")
